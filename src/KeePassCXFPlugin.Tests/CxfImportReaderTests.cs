@@ -24,6 +24,7 @@ public class CxfImportReaderTests
 	private const string Prefix = "{\"version\":{\"major\":1,\"minor\":0},\"exporterRpId\":\"exporter.example.com\",\"exporterDisplayName\":\"Exporter\",\"timestamp\":1705228800,\"accounts\":[{\"id\":\"YWNjb3VudA\",\"username\":\"account-user\",\"email\":\"user@example.com\",\"collections\":[],\"items\":[{\"id\":\"" + ItemId + "\",\"creationAt\":1705142400,\"modifiedAt\":1705228800,\"title\":\"Example passkey\",\"credentials\":[";
 	private const string Passkey = "{\"type\":\"passkey\",\"credentialId\":\"Y3JlZGVudGlhbElk\",\"rpId\":\"example.com\",\"username\":\"passkey-user\",\"userDisplayName\":\"Display Name\",\"userHandle\":\"dXNlci1oYW5kbGU\",\"key\":\"" + PrivateKey + "\"}";
 	private const string BasicAuth = "{\"type\":\"basic-auth\",\"username\":{\"id\":\"dXNlcm5hbWU\",\"fieldType\":\"string\",\"value\":\"login-user\",\"label\":\"Login name\"},\"password\":{\"id\":\"cGFzc3dvcmQ\",\"fieldType\":\"concealed-string\",\"value\":\"login-password\",\"label\":\"Secret\"}}";
+	private const string Totp = "{\"type\":\"totp\",\"secret\":\"MZXW6\",\"period\":30,\"digits\":6,\"username\":\"totp-user\",\"algorithm\":\"sha1\",\"issuer\":\"Totp Issuer\"}";
 	private const string Suffix = "]}]}]}";
 
 	[Fact]
@@ -67,6 +68,77 @@ public class CxfImportReaderTests
 		Assert.Equal("login-password", entry.Strings.ReadSafe(PwDefs.PasswordField));
 		Assert.True(entry.Strings.GetSafe(PwDefs.PasswordField).IsProtected);
 		Assert.Equal("passkey-user", entry.Strings.ReadSafe("KPEX_PASSKEY_USERNAME"));
+	}
+
+	[Fact]
+	public void Import_MapsTotpCredentialToProtectedKeePassFields()
+	{
+		var database = NewDatabase();
+		using (var input = JsonStream(Prefix + Totp + Suffix))
+			new CxfFileFormatProvider().Import(database, input, new TestStatusLogger());
+
+		var entry = database.RootGroup.GetEntries(true).GetAt(0);
+		Assert.Equal(string.Empty, entry.Strings.ReadSafe(PwDefs.UserNameField));
+		Assert.Equal("MZXW6", entry.Strings.ReadSafe("TimeOtp-Secret-Base32"));
+		Assert.True(entry.Strings.GetSafe("TimeOtp-Secret-Base32").IsProtected);
+		Assert.Equal("30", entry.Strings.ReadSafe("TimeOtp-Period"));
+		Assert.Equal("6", entry.Strings.ReadSafe("TimeOtp-Length"));
+		Assert.Equal("HMAC-SHA-1", entry.Strings.ReadSafe("TimeOtp-Algorithm"));
+		Assert.Equal("totp-user", entry.Strings.ReadSafe("TimeOtp-Username"));
+		Assert.Equal("Totp Issuer", entry.Strings.ReadSafe("TimeOtp-Issuer"));
+	}
+
+	[Fact]
+	public void Import_CombinesFirstTotpWithBasicAuthAndImportsAdditionalTotpSeparately()
+	{
+		const string secondTotp = "{\"type\":\"totp\",\"secret\":\"JBSWY3DPEHPK3PXP\",\"period\":45,\"digits\":8,\"algorithm\":\"sha512\"}";
+		var database = NewDatabase();
+		var logger = new TestStatusLogger();
+		using (var input = JsonStream(Prefix + BasicAuth + "," + Totp + "," + secondTotp + Suffix))
+			new CxfFileFormatProvider().Import(database, input, logger);
+
+		var entries = database.RootGroup.GetEntries(true);
+		Assert.Equal((uint)2, entries.UCount);
+		var first = entries.GetAt(0);
+		Assert.Equal("login-user", first.Strings.ReadSafe(PwDefs.UserNameField));
+		Assert.Equal("login-password", first.Strings.ReadSafe(PwDefs.PasswordField));
+		Assert.Equal("MZXW6", first.Strings.ReadSafe("TimeOtp-Secret-Base32"));
+		Assert.Equal("login-user", first.Strings.ReadSafe(PwDefs.UserNameField));
+		Assert.Equal("totp-user", first.Strings.ReadSafe("TimeOtp-Username"));
+		Assert.Equal("Totp Issuer", first.Strings.ReadSafe("TimeOtp-Issuer"));
+		var second = entries.GetAt(1);
+		Assert.Equal("JBSWY3DPEHPK3PXP", second.Strings.ReadSafe("TimeOtp-Secret-Base32"));
+		Assert.Equal("45", second.Strings.ReadSafe("TimeOtp-Period"));
+		Assert.Equal("8", second.Strings.ReadSafe("TimeOtp-Length"));
+		Assert.Equal("HMAC-SHA-512", second.Strings.ReadSafe("TimeOtp-Algorithm"));
+		Assert.Equal(string.Empty, second.Strings.ReadSafe(PwDefs.UserNameField));
+		Assert.Equal(string.Empty, second.Strings.ReadSafe("TimeOtp-Username"));
+		Assert.Equal(string.Empty, second.Strings.ReadSafe("TimeOtp-Issuer"));
+		Assert.Single(logger.Warnings);
+		Assert.Contains("multiple TOTP credentials", logger.Warnings[0]);
+		Assert.Contains("separate entry", logger.Warnings[0]);
+	}
+
+	[Theory]
+	[InlineData("not-base32!")]
+	[InlineData("")]
+	public void Import_RejectsInvalidTotpSecret(string secret)
+	{
+		string invalidTotp = Totp.Replace("MZXW6", secret);
+		var database = NewDatabase();
+		using (var input = JsonStream(Prefix + invalidTotp + Suffix))
+			Assert.Throws<InvalidDataException>(() => new CxfFileFormatProvider().Import(database, input, new TestStatusLogger()));
+		Assert.Empty(database.RootGroup.GetEntries(true));
+	}
+
+	[Fact]
+	public void Import_RejectsUnsupportedTotpAlgorithm()
+	{
+		string invalidTotp = Totp.Replace("sha1", "sha384");
+		var database = NewDatabase();
+		using (var input = JsonStream(Prefix + invalidTotp + Suffix))
+			Assert.Throws<InvalidDataException>(() => new CxfFileFormatProvider().Import(database, input, new TestStatusLogger()));
+		Assert.Empty(database.RootGroup.GetEntries(true));
 	}
 
 	[Fact]

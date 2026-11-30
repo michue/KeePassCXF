@@ -158,6 +158,102 @@ public class CxfExportWriterTests
 		Assert.DoesNotContain("\"title\":\"Templates child\"", compactJson);
 	}
 
+	[Theory]
+	[InlineData("TimeOtp-Secret", "foo")]
+	[InlineData("TimeOtp-Secret-Hex", "666f6f")]
+	[InlineData("TimeOtp-Secret-Base32", "MZXW6")]
+	[InlineData("TimeOtp-Secret-Base64", "Zm9v")]
+	public void Export_MapsKeePassTotpSecretEncodingsToBase32(string secretField, string secret)
+	{
+		var database = NewDatabase();
+		var entry = new PwEntry(true, true);
+		entry.Strings.Set(PwDefs.TitleField, new ProtectedString(false, "ExampleIssuer"));
+		entry.Strings.Set(PwDefs.UserNameField, new ProtectedString(false, "totp-user"));
+		entry.Strings.Set(secretField, new ProtectedString(true, secret));
+		database.RootGroup.AddEntry(entry, true);
+		using var output = new MemoryStream();
+
+		bool exported = CxfExportWriter.Export(new PwExportInfo(database.RootGroup, database), output, new TestStatusLogger());
+
+		Assert.True(exported);
+		string compactJson = Regex.Replace(Encoding.UTF8.GetString(output.ToArray()), @"\s+", string.Empty);
+		Assert.Contains("{\"type\":\"totp\",\"secret\":\"MZXW6\",\"period\":30,\"digits\":6,\"algorithm\":\"sha1\"}", compactJson);
+	}
+
+	[Fact]
+	public void Export_DoesNotInferTotpUsernameOrIssuerFromEntryFields()
+	{
+		var database = NewDatabase();
+		var entry = new PwEntry(true, true);
+		entry.Strings.Set(PwDefs.TitleField, new ProtectedString(false, "Item title"));
+		entry.Strings.Set(PwDefs.UserNameField, new ProtectedString(false, "entry-user"));
+		entry.Strings.Set("TimeOtp-Secret-Base32", new ProtectedString(true, "MZXW6"));
+		database.RootGroup.AddEntry(entry, true);
+		using var output = new MemoryStream();
+
+		bool exported = CxfExportWriter.Export(new PwExportInfo(database.RootGroup, database), output, new TestStatusLogger());
+
+		Assert.True(exported);
+		string compactJson = Regex.Replace(Encoding.UTF8.GetString(output.ToArray()), @"\s+", string.Empty);
+		Assert.Contains("{\"type\":\"totp\",\"secret\":\"MZXW6\",\"period\":30,\"digits\":6,\"algorithm\":\"sha1\"}", compactJson);
+		Assert.DoesNotContain("\"issuer\":", compactJson);
+	}
+
+	[Fact]
+	public void Export_MapsTotpParametersAndHmacAlgorithm()
+	{
+		var database = NewDatabase();
+		var entry = new PwEntry(true, true);
+		entry.Strings.Set(PwDefs.TitleField, new ProtectedString(false, "Example"));
+		entry.Strings.Set("TimeOtp-Secret-Base32", new ProtectedString(true, "JBSWY3DPEHPK3PXP"));
+		entry.Strings.Set("TimeOtp-Length", new ProtectedString(false, "8"));
+		entry.Strings.Set("TimeOtp-Period", new ProtectedString(false, "45"));
+		entry.Strings.Set("TimeOtp-Algorithm", new ProtectedString(false, "HMAC-SHA-512"));
+		database.RootGroup.AddEntry(entry, true);
+		using var output = new MemoryStream();
+
+		bool exported = CxfExportWriter.Export(new PwExportInfo(database.RootGroup, database), output, new TestStatusLogger());
+
+		Assert.True(exported);
+		string compactJson = Regex.Replace(Encoding.UTF8.GetString(output.ToArray()), @"\s+", string.Empty);
+		Assert.Contains("{\"type\":\"totp\",\"secret\":\"JBSWY3DPEHPK3PXP\",\"period\":45,\"digits\":8,\"algorithm\":\"sha512\"}", compactJson);
+	}
+
+	[Fact]
+	public void Export_RejectsMultipleTotpSecretFieldsWithoutWritingPayload()
+	{
+		var database = NewDatabase();
+		var entry = new PwEntry(true, true);
+		entry.Strings.Set("TimeOtp-Secret-Base32", new ProtectedString(true, "MZXW6"));
+		entry.Strings.Set("TimeOtp-Secret-Hex", new ProtectedString(true, "666f6f"));
+		database.RootGroup.AddEntry(entry, true);
+		using var output = new MemoryStream();
+
+		bool exported = CxfExportWriter.Export(new PwExportInfo(database.RootGroup, database), output, new TestStatusLogger());
+
+		Assert.False(exported);
+		Assert.Equal(0, output.Length);
+	}
+
+	[Theory]
+	[InlineData("TimeOtp-Length", "9")]
+	[InlineData("TimeOtp-Period", "0")]
+	[InlineData("TimeOtp-Algorithm", "HMAC-SHA-384")]
+	public void Export_RejectsInvalidTotpParametersWithoutWritingPayload(string field, string value)
+	{
+		var database = NewDatabase();
+		var entry = new PwEntry(true, true);
+		entry.Strings.Set("TimeOtp-Secret-Base32", new ProtectedString(true, "MZXW6"));
+		entry.Strings.Set(field, new ProtectedString(false, value));
+		database.RootGroup.AddEntry(entry, true);
+		using var output = new MemoryStream();
+
+		bool exported = CxfExportWriter.Export(new PwExportInfo(database.RootGroup, database), output, new TestStatusLogger());
+
+		Assert.False(exported);
+		Assert.Equal(0, output.Length);
+	}
+
 	[Fact]
 	public void Export_BasicAuthOnlyEntryDoesNotRequirePasskeyData()
 	{

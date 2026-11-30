@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
@@ -12,6 +13,7 @@ using KeePassLib;
 using KeePassLib.Interfaces;
 using KeePassLib.Security;
 using KeePassLib.Utility;
+using SimpleBase;
 
 namespace KeePassCXF;
 
@@ -22,6 +24,13 @@ internal static class CxfExportWriter
 	private const string FieldRelyingParty = "KPEX_PASSKEY_RELYING_PARTY";
 	private const string FieldUserHandle = "KPEX_PASSKEY_USER_HANDLE";
 	private const string FieldUsername = "KPEX_PASSKEY_USERNAME";
+	private const string FieldTotpSecret = "TimeOtp-Secret";
+	private const string FieldTotpSecretHex = "TimeOtp-Secret-Hex";
+	private const string FieldTotpSecretBase32 = "TimeOtp-Secret-Base32";
+	private const string FieldTotpSecretBase64 = "TimeOtp-Secret-Base64";
+	private const string FieldTotpLength = "TimeOtp-Length";
+	private const string FieldTotpPeriod = "TimeOtp-Period";
+	private const string FieldTotpAlgorithm = "TimeOtp-Algorithm";
 	private const string ExporterRpId = "keepass.info";
 	private const string ExporterDisplayName = "KeePassCXF";
 
@@ -69,7 +78,7 @@ internal static class CxfExportWriter
 		var serializer = new DataContractJsonSerializer(typeof(CxfHeader), new DataContractJsonSerializerSettings
 		{
 			EmitTypeInformation = EmitTypeInformation.Never,
-			KnownTypes = new[] { typeof(CxfBasicAuth), typeof(CxfPasskey) },
+			KnownTypes = new[] { typeof(CxfBasicAuth), typeof(CxfPasskey), typeof(CxfTotp) },
 		});
 		using (var json = new MemoryStream())
 		{
@@ -170,7 +179,17 @@ internal static class CxfExportWriter
 		!string.IsNullOrEmpty(entry.Strings.ReadSafe(PwDefs.UserNameField))
 		|| !string.IsNullOrEmpty(entry.Strings.ReadSafe(PwDefs.PasswordField));
 
-	private static bool HasExportableCredentials(PwEntry entry) => HasPasskey(entry) || HasBasicAuth(entry);
+	private static bool HasTotpConfiguration(PwEntry entry) =>
+		entry.Strings.Exists(FieldTotpSecret)
+		|| entry.Strings.Exists(FieldTotpSecretHex)
+		|| entry.Strings.Exists(FieldTotpSecretBase32)
+		|| entry.Strings.Exists(FieldTotpSecretBase64)
+		|| entry.Strings.Exists(FieldTotpLength)
+		|| entry.Strings.Exists(FieldTotpPeriod)
+		|| entry.Strings.Exists(FieldTotpAlgorithm);
+
+	private static bool HasExportableCredentials(PwEntry entry) =>
+		HasPasskey(entry) || HasBasicAuth(entry) || HasTotpConfiguration(entry);
 
 	private static bool TryCreateItem(PwEntry entry, out CxfItem item, out string error)
 	{
@@ -209,6 +228,11 @@ internal static class CxfExportWriter
 					UserHandle = entry.Strings.ReadSafe(FieldUserHandle),
 					Key = ToBase64Url(der),
 				});
+			}
+			if (HasTotpConfiguration(entry))
+			{
+				if (!TryCreateTotp(entry, out var totp, out error)) return false;
+				credentials.Add(totp);
 			}
 			if (HasBasicAuth(entry))
 			{
@@ -262,6 +286,125 @@ internal static class CxfExportWriter
 			if (der != null) MemUtil.ZeroByteArray(der);
 		}
 	}
+
+	private static bool TryCreateTotp(PwEntry entry, out CxfTotp totp, out string error)
+	{
+		totp = null;
+		error = null;
+		var secretFields = new[] { FieldTotpSecret, FieldTotpSecretHex, FieldTotpSecretBase32, FieldTotpSecretBase64 };
+		int secretFieldCount = 0;
+		string secretField = null;
+		foreach (string field in secretFields)
+		{
+			if (!entry.Strings.Exists(field)) continue;
+			secretField = field;
+			secretFieldCount++;
+		}
+		if (secretFieldCount != 1)
+		{
+			error = $"Entry '{entry.Strings.ReadSafe(PwDefs.TitleField)}' must have exactly one KeePass TOTP secret field.";
+			return false;
+		}
+
+		string secretValue = entry.Strings.ReadSafe(secretField);
+		if (string.IsNullOrEmpty(secretValue))
+		{
+			error = $"Entry '{entry.Strings.ReadSafe(PwDefs.TitleField)}' has an empty KeePass TOTP secret.";
+			return false;
+		}
+
+		byte[] secret = null;
+		try
+		{
+			switch (secretField)
+			{
+				case FieldTotpSecret:
+					secret = Encoding.UTF8.GetBytes(secretValue);
+					break;
+				case FieldTotpSecretHex:
+					secret = DecodeHex(secretValue);
+					break;
+				case FieldTotpSecretBase32:
+					secret = DecodeBase32(secretValue);
+					break;
+				case FieldTotpSecretBase64:
+					secret = Convert.FromBase64String(secretValue);
+					break;
+			}
+			if (secret.Length == 0)
+				throw new FormatException("The decoded TOTP secret is empty.");
+
+			if (!TryReadTotpNumber(entry, FieldTotpPeriod, 30, ushort.MaxValue, out ushort period)
+				|| period == 0)
+				throw new FormatException("The TOTP period must be an integer between 1 and 65535.");
+			if (!TryReadTotpNumber(entry, FieldTotpLength, 6, 8, out ushort digits)
+				|| digits == 0)
+				throw new FormatException("The TOTP length must be an integer between 1 and 8.");
+
+			string algorithm = entry.Strings.ReadSafe(FieldTotpAlgorithm);
+			string cxfAlgorithm;
+			if (string.IsNullOrEmpty(algorithm) || IsTotpAlgorithm(algorithm, "sha1", "hmac-sha-1"))
+				cxfAlgorithm = "sha1";
+			else if (IsTotpAlgorithm(algorithm, "sha256", "hmac-sha-256"))
+				cxfAlgorithm = "sha256";
+			else if (IsTotpAlgorithm(algorithm, "sha512", "hmac-sha-512"))
+				cxfAlgorithm = "sha512";
+			else
+				throw new FormatException("The TOTP algorithm is not supported.");
+
+			totp = new CxfTotp
+			{
+				Type = "totp",
+				Secret = EncodeBase32(secret),
+				Period = period,
+				Digits = digits,
+				Algorithm = cxfAlgorithm,
+			};
+			return true;
+		}
+		catch (FormatException ex)
+		{
+			error = $"Entry '{entry.Strings.ReadSafe(PwDefs.TitleField)}' has invalid KeePass TOTP configuration: {ex.Message}";
+			return false;
+		}
+		finally
+		{
+			if (secret != null) MemUtil.ZeroByteArray(secret);
+		}
+	}
+
+	private static bool TryReadTotpNumber(PwEntry entry, string field, ushort defaultValue, ushort maximum,
+		out ushort value)
+	{
+		string text = entry.Strings.ReadSafe(field);
+		if (string.IsNullOrEmpty(text))
+		{
+			value = defaultValue;
+			return true;
+		}
+		return ushort.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out value)
+			&& value <= maximum;
+	}
+
+	private static bool IsTotpAlgorithm(string value, string shortName, string keepassName) =>
+		string.Equals(value, shortName, StringComparison.OrdinalIgnoreCase)
+		|| string.Equals(value, keepassName, StringComparison.OrdinalIgnoreCase);
+
+	private static byte[] DecodeHex(string value)
+	{
+		if (string.IsNullOrEmpty(value) || value.Length % 2 != 0)
+			throw new FormatException("The hexadecimal TOTP secret must contain pairs of digits.");
+		return Base16.Decode(value).ToArray();
+	}
+
+	private static byte[] DecodeBase32(string value)
+	{
+		if (string.IsNullOrEmpty(value))
+			throw new FormatException("The base32 TOTP secret is empty.");
+		return Base32.Rfc4648.Decode(value).ToArray();
+	}
+
+	private static string EncodeBase32(byte[] value) => Base32.Rfc4648.Encode(value, padding: false);
 
 	private static long? ToOptionalUnixTimeSeconds(DateTime value)
 	{
@@ -395,6 +538,7 @@ internal static class CxfExportWriter
 	[DataContract]
 	[KnownType(typeof(CxfBasicAuth))]
 	[KnownType(typeof(CxfPasskey))]
+	[KnownType(typeof(CxfTotp))]
 	internal abstract class CxfCredential
 	{
 		[DataMember(Name = "type", Order = 0)] public string Type { get; set; }
@@ -416,6 +560,17 @@ internal static class CxfExportWriter
 		[DataMember(Name = "userDisplayName", Order = 4)] public string UserDisplayName { get; set; }
 		[DataMember(Name = "userHandle", Order = 5)] public string UserHandle { get; set; }
 		[DataMember(Name = "key", Order = 6)] public string Key { get; set; }
+	}
+
+	[DataContract]
+	internal sealed class CxfTotp : CxfCredential
+	{
+		[DataMember(Name = "secret", Order = 1)] public string Secret { get; set; }
+		[DataMember(Name = "period", Order = 2)] public ushort Period { get; set; }
+		[DataMember(Name = "digits", Order = 3)] public ushort Digits { get; set; }
+		[DataMember(Name = "username", Order = 4, EmitDefaultValue = false)] public string Username { get; set; }
+		[DataMember(Name = "algorithm", Order = 5)] public string Algorithm { get; set; }
+		[DataMember(Name = "issuer", Order = 6, EmitDefaultValue = false)] public string Issuer { get; set; }
 	}
 
 	[DataContract]

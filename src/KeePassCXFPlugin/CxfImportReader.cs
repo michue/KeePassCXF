@@ -21,6 +21,12 @@ internal static class CxfImportReader
 	private const string FieldRelyingParty = "KPEX_PASSKEY_RELYING_PARTY";
 	private const string FieldUserHandle = "KPEX_PASSKEY_USER_HANDLE";
 	private const string FieldUsername = "KPEX_PASSKEY_USERNAME";
+	private const string FieldTotpSecretBase32 = "TimeOtp-Secret-Base32";
+	private const string FieldTotpLength = "TimeOtp-Length";
+	private const string FieldTotpPeriod = "TimeOtp-Period";
+	private const string FieldTotpAlgorithm = "TimeOtp-Algorithm";
+	private const string FieldTotpUsername = "TimeOtp-Username";
+	private const string FieldTotpIssuer = "TimeOtp-Issuer";
 
 	internal static void Import(PwDatabase database, Stream input, IStatusLogger statusLogger)
 	{
@@ -63,13 +69,17 @@ internal static class CxfImportReader
 						.OfType<CxfExportWriter.CxfPasskey>().ToArray();
 					var basicAuths = (item.Credentials ?? Array.Empty<object>())
 						.OfType<CxfExportWriter.CxfBasicAuth>().ToArray();
+					var totps = (item.Credentials ?? Array.Empty<object>())
+						.OfType<CxfExportWriter.CxfTotp>().ToArray();
 					if (passkeys.Length > 1)
 						statusLogger.SetText($"Item '{item.Title ?? string.Empty}' contains multiple passkey credentials; each will be imported as a separate entry.", LogStatusType.Warning);
 					if (basicAuths.Length > 1)
 						statusLogger.SetText($"Item '{item.Title ?? string.Empty}' contains multiple basic-auth credentials; all will be imported.", LogStatusType.Warning);
+					if (totps.Length > 1)
+						statusLogger.SetText($"Item '{item.Title ?? string.Empty}' contains multiple TOTP credentials; each will be imported as a separate entry.", LogStatusType.Warning);
 					if (item.Scope?.Urls != null && item.Scope.Urls.Length > 1)
 						statusLogger.SetText($"Item '{item.Title ?? string.Empty}' specifies multiple scope URLs; only the first URL will be imported.", LogStatusType.Warning);
-					if (passkeys.Length == 0 && basicAuths.Length == 0) continue;
+					if (passkeys.Length == 0 && basicAuths.Length == 0 && totps.Length == 0) continue;
 
 					var entry = CreateItemEntry(item, true);
 					if (basicAuths.Length > 0)
@@ -83,6 +93,12 @@ internal static class CxfImportReader
 						if (!statusLogger.ContinueWork()) return;
 						statusLogger.SetText($"Validating passkey '{item.Title ?? string.Empty}'...", LogStatusType.Info);
 						AddPasskey(entry, passkeys[0]);
+						credentialsRead++;
+					}
+					if (totps.Length > 0)
+					{
+						if (!statusLogger.ContinueWork()) return;
+						AddTotp(entry, totps[0]);
 						credentialsRead++;
 					}
 					importedEntries.Add(new ImportedEntry
@@ -114,6 +130,21 @@ internal static class CxfImportReader
 						statusLogger.SetText($"Validating passkey '{item.Title ?? string.Empty}'...", LogStatusType.Info);
 						var additionalEntry = CreateItemEntry(item, false);
 						AddPasskey(additionalEntry, passkeys[i]);
+						importedEntries.Add(new ImportedEntry
+						{
+							Account = account,
+							ItemId = item.Id,
+							Entry = additionalEntry,
+							TargetGroup = database.RootGroup,
+						});
+						credentialsRead++;
+					}
+
+					for (int i = 1; i < totps.Length; i++)
+					{
+						if (!statusLogger.ContinueWork()) return;
+						var additionalEntry = CreateItemEntry(item, false);
+						AddTotp(additionalEntry, totps[i]);
 						importedEntries.Add(new ImportedEntry
 						{
 							Account = account,
@@ -230,6 +261,12 @@ internal static class CxfImportReader
 						continue;
 					}
 
+					if (string.Equals(type, "totp", StringComparison.Ordinal))
+					{
+						credentials.Add(ParseTotp(credential, type));
+						continue;
+					}
+
 					// Credential type not yet implemented; ignore it.
 				}
 
@@ -267,6 +304,39 @@ internal static class CxfImportReader
 			ExporterDisplayName = GetString(root, "exporterDisplayName"),
 			Timestamp = GetInt64(root, "timestamp"),
 			Accounts = parsedAccounts.ToArray(),
+		};
+	}
+
+	private static CxfExportWriter.CxfTotp ParseTotp(Dictionary<string, object> credential, string type)
+	{
+		string secret = GetRequiredString(credential, "secret");
+		long period = GetInt64(credential, "period");
+		long digits = GetInt64(credential, "digits");
+		string algorithm = GetRequiredString(credential, "algorithm");
+		if (period < 1 || period > ushort.MaxValue)
+			throw new SerializationException("The CXF TOTP period must be between 1 and 65535.");
+		if (digits < 1 || digits > 8)
+			throw new SerializationException("The CXF TOTP digits must be between 1 and 8.");
+
+		string keepassAlgorithm;
+		if (string.Equals(algorithm, "sha1", StringComparison.OrdinalIgnoreCase))
+			keepassAlgorithm = "HMAC-SHA-1";
+		else if (string.Equals(algorithm, "sha256", StringComparison.OrdinalIgnoreCase))
+			keepassAlgorithm = "HMAC-SHA-256";
+		else if (string.Equals(algorithm, "sha512", StringComparison.OrdinalIgnoreCase))
+			keepassAlgorithm = "HMAC-SHA-512";
+		else
+			throw new SerializationException("The CXF TOTP algorithm is not supported.");
+
+		return new CxfExportWriter.CxfTotp
+		{
+			Type = type,
+			Secret = secret,
+			Period = (ushort)period,
+			Digits = (ushort)digits,
+			Username = GetString(credential, "username"),
+			Algorithm = keepassAlgorithm,
+			Issuer = GetString(credential, "issuer"),
 		};
 	}
 
@@ -464,6 +534,40 @@ internal static class CxfImportReader
 		entry.Strings.Set(PwDefs.PasswordField, string.IsNullOrEmpty(password)
 			? ProtectedString.EmptyEx
 			: new ProtectedString(true, password));
+	}
+
+	private static void AddTotp(PwEntry entry, CxfExportWriter.CxfTotp credential)
+	{
+		byte[] secret = null;
+		string encodedSecret;
+		try
+		{
+			secret = SimpleBase.Base32.Rfc4648.Decode(credential.Secret).ToArray();
+			if (secret.Length == 0)
+				throw new FormatException("The decoded TOTP secret is empty.");
+			encodedSecret = SimpleBase.Base32.Rfc4648.Encode(secret, padding: false);
+		}
+		catch (FormatException)
+		{
+			throw new InvalidDataException("A CXF TOTP secret is not valid RFC 4648 base32.");
+		}
+		catch (ArgumentException)
+		{
+			throw new InvalidDataException("A CXF TOTP secret is not valid RFC 4648 base32.");
+		}
+		finally
+		{
+			if (secret != null) MemUtil.ZeroByteArray(secret);
+		}
+
+		entry.Strings.Set(FieldTotpSecretBase32, new ProtectedString(true, encodedSecret));
+		entry.Strings.Set(FieldTotpLength, new ProtectedString(false,
+			credential.Digits.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+		entry.Strings.Set(FieldTotpPeriod, new ProtectedString(false,
+			credential.Period.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+		entry.Strings.Set(FieldTotpAlgorithm, new ProtectedString(false, credential.Algorithm));
+		entry.Strings.Set(FieldTotpUsername, new ProtectedString(false, credential.Username ?? string.Empty));
+		entry.Strings.Set(FieldTotpIssuer, new ProtectedString(false, credential.Issuer ?? string.Empty));
 	}
 
 	private static void AddPasskey(PwEntry entry, CxfExportWriter.CxfPasskey credential)

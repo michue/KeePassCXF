@@ -33,6 +33,7 @@
 	</ItemGroup>
 
 	<ItemGroup>
+		<PackageReference Include="SimpleBase" Version="2.1.1" />
 		<Reference Include="System.Web.Extensions" />
 	</ItemGroup>
 
