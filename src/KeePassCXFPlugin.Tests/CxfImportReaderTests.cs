@@ -32,7 +32,7 @@ public class CxfImportReaderTests
 	public void Import_CreatesProtectedPasskeyEntryAndMapsAccountFields()
 	{
 		var database = NewDatabase();
-		using (var input = JsonStream(Prefix + Passkey + Suffix))
+		using (var input = File.OpenRead(TestJson.FixturePath("Import\\passkey-account.json")))
 		{
 			new CxfFileFormatProvider().Import(database, input, new TestStatusLogger());
 
@@ -92,10 +92,9 @@ public class CxfImportReaderTests
 	[Fact]
 	public void Import_CombinesFirstTotpWithBasicAuthAndImportsAdditionalTotpSeparately()
 	{
-		const string secondTotp = "{\"type\":\"totp\",\"secret\":\"JBSWY3DPEHPK3PXP\",\"period\":45,\"digits\":8,\"algorithm\":\"sha512\"}";
 		var database = NewDatabase();
 		var logger = new TestStatusLogger();
-		using (var input = JsonStream(Prefix + BasicAuth + "," + Totp + "," + secondTotp + Suffix))
+		using (var input = File.OpenRead(TestJson.FixturePath("Import\\multi-totp-credentials.json")))
 			new CxfFileFormatProvider().Import(database, input, logger);
 
 		var entries = database.RootGroup.GetEntries(true);
@@ -254,9 +253,7 @@ public class CxfImportReaderTests
 	{
 		var database = NewDatabase();
 		var logger = new TestStatusLogger();
-		string nestedId = "ICEiIyQlJicoKSorLC0uLw";
-		string collections = "{\"id\":\"" + CollectionId + "\",\"title\":\"Imported folder\",\"subtitle\":\"Folder notes\",\"items\":[],\"subCollections\":[{\"id\":\"" + nestedId + "\",\"title\":\"Nested folder\",\"items\":[{\"item\":\"" + ItemId + "\"}]}]}";
-		using (var input = JsonStream(DocumentWithCollections(collections)))
+		using (var input = File.OpenRead(TestJson.FixturePath("Import\\nested-collections.json")))
 			new CxfFileFormatProvider().Import(database, input, logger);
 
 		var folder = database.RootGroup.Groups.GetAt(0);
@@ -404,9 +401,9 @@ public class CxfImportReaderTests
 	}
 
 	[Fact]
-	public void ImportTestData_ImportsEveryExampleWithoutError()
+	public void ImportExternalTestData_ImportsEveryExampleWithoutError()
 	{
-		string fixtureDirectory = Path.Combine(AppContext.BaseDirectory, "TestData", "Import");
+		string fixtureDirectory = Path.Combine(AppContext.BaseDirectory, "TestData", "External");
 		string[] files = Directory.GetFiles(fixtureDirectory, "*.json", SearchOption.AllDirectories)
 			.OrderBy(path => path, StringComparer.Ordinal).ToArray();
 

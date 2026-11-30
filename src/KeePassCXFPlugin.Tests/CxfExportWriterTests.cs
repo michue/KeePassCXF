@@ -33,6 +33,12 @@ public class CxfExportWriterTests
 		var secondEntry = NewPasskeyEntry(der);
 		secondEntry.Strings.Set(PwDefs.TitleField, new ProtectedString(false, "Second passkey"));
 		secondEntry.Strings.Set(PwDefs.UserNameField, new ProtectedString(false, string.Empty));
+		DateTime creationTime = DateTimeOffset.FromUnixTimeSeconds(1705142400).UtcDateTime;
+		DateTime modificationTime = DateTimeOffset.FromUnixTimeSeconds(1705228800).UtcDateTime;
+		entry.CreationTime = creationTime;
+		entry.LastModificationTime = modificationTime;
+		secondEntry.CreationTime = creationTime;
+		secondEntry.LastModificationTime = modificationTime;
 		database.RootGroup.AddEntry(entry, true);
 		database.RootGroup.AddEntry(secondEntry, true);
 		using var output = new MemoryStream();
@@ -41,36 +47,12 @@ public class CxfExportWriterTests
 
 		Assert.True(exported);
 		var json = Encoding.UTF8.GetString(output.ToArray());
-		Assert.Contains("\n", json);
-		Assert.Contains("\n  \"version\"", json);
-		string compactJson = Regex.Replace(json, @"\s+", string.Empty);
-		Assert.Contains("\"major\":1", compactJson);
-		Assert.Contains("\"minor\":0", compactJson);
-		Assert.Contains("\"exporterDisplayName\":\"KeePassCXF\"", compactJson);
-		Assert.Contains("\"id\":\"" + EncodeBase64Url(database.RootGroup.Uuid.UuidBytes) + "\",\"username\":\"cxf-import-test.kdbx\"", compactJson);
-		Assert.Contains("\"id\":\"" + EncodeBase64Url(entry.Uuid.UuidBytes) + "\"", compactJson);
-		Assert.Contains("\"subtitle\": \"Passkey notes\"", json);
-		Assert.Contains("\"scope\":{\"urls\":[\"https:\\/\\/example.com\\/login\"],\"androidApps\":[]}", compactJson);
-		Assert.Contains("\"tags\":[\"security\",\"work\"]", compactJson);
-		Assert.Contains("\"type\":\"basic-auth\",\"username\":{\"fieldType\":\"string\",\"value\":\"account-user\"", compactJson);
-		Assert.Contains("\"password\":{\"fieldType\":\"concealed-string\",\"value\":\"standard-password\"", compactJson);
-		Assert.Contains("\"label\": \"" + KeePass.Resources.KPRes.UserName + "\"", json);
-		Assert.Contains("\"label\": \"" + KeePass.Resources.KPRes.Password + "\"", json);
-		Assert.Single(Regex.Matches(compactJson, "\\\"type\\\":\\\"basic-auth\\\"").Cast<Match>());
-		Assert.Single(Regex.Matches(compactJson, "\\\"subtitle\\\":").Cast<Match>());
-		Assert.Single(Regex.Matches(compactJson, "\\\"scope\\\":").Cast<Match>());
-		Assert.Single(Regex.Matches(compactJson, "\\\"tags\\\":").Cast<Match>());
-		Assert.Contains("\"id\":\"" + EncodeBase64Url(secondEntry.Uuid.UuidBytes) + "\"", compactJson);
-		Assert.Single(Regex.Matches(compactJson, "\\\"accounts\\\":\\[\\{"));
-		Assert.Equal(2, Regex.Matches(compactJson, "\\\"type\\\":\\\"passkey\\\"").Count);
-		Assert.Contains("\"type\":\"passkey\"", compactJson);
-		Assert.Contains("\"credentialId\":\"Y3JlZGVudGlhbElk\"", compactJson);
-		Assert.Contains("\"rpId\":\"example.com\"", compactJson);
-		Assert.Contains("\"username\":\"passkey-user\"", compactJson);
-		Assert.Contains("\"userHandle\":\"dXNlci1oYW5kbGU\"", compactJson);
-		Assert.Contains("\"key\":\"MAMCAQE\"", compactJson);
-		Assert.Contains("\"collections\":[]", compactJson);
-		Assert.DoesNotContain("-----BEGIN PRIVATE KEY-----", json);
+		TestJson.AssertMatchesFixture("Export\\passkey-basic-auth.json", json,
+			("__ACCOUNT_ID__", EncodeBase64Url(database.RootGroup.Uuid.UuidBytes)),
+			("__ITEM_ID__", EncodeBase64Url(entry.Uuid.UuidBytes)),
+			("__SECOND_ITEM_ID__", EncodeBase64Url(secondEntry.Uuid.UuidBytes)),
+			("__USERNAME_LABEL__", KeePass.Resources.KPRes.UserName),
+			("__PASSWORD_LABEL__", KeePass.Resources.KPRes.Password));
 	}
 
 	[Fact]

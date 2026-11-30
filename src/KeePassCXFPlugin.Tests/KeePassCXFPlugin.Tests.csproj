@@ -20,7 +20,8 @@
 	</ItemGroup>
 
 	<ItemGroup>
-		<None Update="TestData\Import\**\*.json" CopyToOutputDirectory="PreserveNewest" />
+		<None Update="TestData\**\*.json" CopyToOutputDirectory="PreserveNewest" />
+		<Reference Include="System.Web.Extensions" />
 	</ItemGroup>
 
 	<!-- The same KeePass the plugin compiles against, copied next to the tests since KeePassLib types run here. -->
