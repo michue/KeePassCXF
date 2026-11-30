@@ -5,11 +5,13 @@
 KeePassCXF is a KeePass file-format plugin for importing and exporting Client Exchange Format (CXF) JSON. The plugin targets .NET Framework 4.8 and integrates through KeePass's `FileFormatProvider` API.
 
 - `CxfFileFormatProvider.cs` advertises import/export support and delegates to the reader and writer.
+- `CxfData.cs` contains shared CXF wire-contract data structures used by both import and export.
+- `KeePassEntryFields.cs` centralizes KeePass entry field names shared by import and export.
 - `CxfImportReader.cs` parses CXF JSON, validates document fields, creates KeePass entries and groups, and reports progress/warnings through `IStatusLogger`.
 - `CxfExportWriter.cs` maps KeePass entries and groups to CXF contracts and serializes the document.
 - `KeePassCXFPlugin.Tests` contains import/export regression tests and synthetic import fixtures.
 
-Keep CXF wire contracts and KeePass mapping logic aligned. Prefer extending the existing reader/writer and contract types over duplicating serialization or mapping logic.
+Keep the shared CXF wire contracts in `CxfData.cs` and KeePass mapping logic aligned. Extend the shared model rather than duplicating contract types across the reader and writer.
 
 ## Import and export behavior
 

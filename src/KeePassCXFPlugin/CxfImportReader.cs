@@ -11,26 +11,15 @@ using KeePassLib;
 using KeePassLib.Interfaces;
 using KeePassLib.Security;
 using KeePassLib.Utility;
+using static KeePassCXF.KeePassEntryFields;
 
 namespace KeePassCXF;
 
 internal static class CxfImportReader
 {
-	private const string FieldCredentialId = "KPEX_PASSKEY_CREDENTIAL_ID";
-	private const string FieldPrivateKey = "KPEX_PASSKEY_PRIVATE_KEY_PEM";
-	private const string FieldRelyingParty = "KPEX_PASSKEY_RELYING_PARTY";
-	private const string FieldUserHandle = "KPEX_PASSKEY_USER_HANDLE";
-	private const string FieldUsername = "KPEX_PASSKEY_USERNAME";
-	private const string FieldTotpSecretBase32 = "TimeOtp-Secret-Base32";
-	private const string FieldTotpLength = "TimeOtp-Length";
-	private const string FieldTotpPeriod = "TimeOtp-Period";
-	private const string FieldTotpAlgorithm = "TimeOtp-Algorithm";
-	private const string FieldTotpUsername = "TimeOtp-Username";
-	private const string FieldTotpIssuer = "TimeOtp-Issuer";
-
 	internal static void Import(PwDatabase database, Stream input, IStatusLogger statusLogger)
 	{
-		CxfExportWriter.CxfHeader document;
+		CxfHeader document;
 		try
 		{
 			var serializer = new JavaScriptSerializer { MaxJsonLength = int.MaxValue, RecursionLimit = 100 };
@@ -66,11 +55,11 @@ internal static class CxfImportReader
 				{
 					if (item == null) continue;
 					var passkeys = (item.Credentials ?? Array.Empty<object>())
-						.OfType<CxfExportWriter.CxfPasskey>().ToArray();
+						.OfType<CxfPasskey>().ToArray();
 					var basicAuths = (item.Credentials ?? Array.Empty<object>())
-						.OfType<CxfExportWriter.CxfBasicAuth>().ToArray();
+						.OfType<CxfBasicAuth>().ToArray();
 					var totps = (item.Credentials ?? Array.Empty<object>())
-						.OfType<CxfExportWriter.CxfTotp>().ToArray();
+						.OfType<CxfTotp>().ToArray();
 					if (passkeys.Length > 1)
 						statusLogger.SetText($"Item '{item.Title ?? string.Empty}' contains multiple passkey credentials; each will be imported as a separate entry.", LogStatusType.Warning);
 					if (basicAuths.Length > 1)
@@ -206,11 +195,11 @@ internal static class CxfImportReader
 		statusLogger.SetText($"Imported {credentialsRead} credential(s).", LogStatusType.Info);
 	}
 
-	private static CxfExportWriter.CxfHeader ParseDocument(Dictionary<string, object> root)
+	private static CxfHeader ParseDocument(Dictionary<string, object> root)
 	{
 		var version = AsObject(GetValue(root, "version"), "version");
 		var accounts = AsArray(GetValue(root, "accounts"), "accounts");
-		var parsedAccounts = new List<CxfExportWriter.CxfAccount>();
+		var parsedAccounts = new List<CxfAccount>();
 		foreach (var value in accounts)
 		{
 			var account = AsObject(value, "account");
@@ -220,24 +209,24 @@ internal static class CxfImportReader
 			string username = GetRequiredString(account, "username");
 			string email = GetRequiredString(account, "email");
 			var collectionValues = AsArray(GetValue(account, "collections"), "account collections");
-			var collections = new CxfExportWriter.CxfCollection[collectionValues.Length];
+			var collections = new CxfCollection[collectionValues.Length];
 			for (int i = 0; i < collectionValues.Length; i++)
 				collections[i] = ParseCollection(collectionValues[i]);
 			var items = AsArray(GetValue(account, "items"), "account items");
-			var parsedItems = new List<CxfExportWriter.CxfItem>();
+			var parsedItems = new List<CxfItem>();
 			foreach (var itemValue in items)
 			{
 				var item = AsObject(itemValue, "item");
 				var credentialValues = GetValue(item, "credentials");
 				var credentialArray = credentialValues == null ? Array.Empty<object>() : AsArray(credentialValues, "credentials");
-				var credentials = new List<CxfExportWriter.CxfCredential>();
+				var credentials = new List<CxfCredential>();
 				foreach (var credentialValue in credentialArray)
 				{
 					var credential = AsObject(credentialValue, "credential");
 					var type = GetString(credential, "type");
 					if (string.Equals(type, "basic-auth", StringComparison.Ordinal))
 					{
-						credentials.Add(new CxfExportWriter.CxfBasicAuth
+						credentials.Add(new CxfBasicAuth
 						{
 							Type = type,
 							Username = ParseEditableField(GetValue(credential, "username"), "username", "string"),
@@ -248,7 +237,7 @@ internal static class CxfImportReader
 
 					if (string.Equals(type, "passkey", StringComparison.Ordinal))
 					{
-						credentials.Add(new CxfExportWriter.CxfPasskey
+						credentials.Add(new CxfPasskey
 						{
 							Type = type,
 							CredentialId = GetString(credential, "credentialId"),
@@ -270,7 +259,7 @@ internal static class CxfImportReader
 					// Credential type not yet implemented; ignore it.
 				}
 
-				parsedItems.Add(new CxfExportWriter.CxfItem
+				parsedItems.Add(new CxfItem
 				{
 					Id = GetString(item, "id"),
 					CreationAt = GetNullableInt64(item, "creationAt"),
@@ -283,7 +272,7 @@ internal static class CxfImportReader
 				});
 			}
 
-			parsedAccounts.Add(new CxfExportWriter.CxfAccount
+			parsedAccounts.Add(new CxfAccount
 			{
 				Id = accountId,
 				Username = username,
@@ -293,9 +282,9 @@ internal static class CxfImportReader
 			});
 		}
 
-		return new CxfExportWriter.CxfHeader
+		return new CxfHeader
 		{
-			Version = new CxfExportWriter.CxfVersion
+			Version = new CxfVersion
 			{
 				Major = GetInt32(version, "major"),
 				Minor = GetInt32(version, "minor"),
@@ -307,7 +296,7 @@ internal static class CxfImportReader
 		};
 	}
 
-	private static CxfExportWriter.CxfTotp ParseTotp(Dictionary<string, object> credential, string type)
+	private static CxfTotp ParseTotp(Dictionary<string, object> credential, string type)
 	{
 		string secret = GetRequiredString(credential, "secret");
 		long period = GetInt64(credential, "period");
@@ -328,7 +317,7 @@ internal static class CxfImportReader
 		else
 			throw new SerializationException("The CXF TOTP algorithm is not supported.");
 
-		return new CxfExportWriter.CxfTotp
+		return new CxfTotp
 		{
 			Type = type,
 			Secret = secret,
@@ -340,7 +329,7 @@ internal static class CxfImportReader
 		};
 	}
 
-	private static CxfExportWriter.CxfEditableField ParseEditableField(object value, string name, string expectedFieldType)
+	private static CxfEditableField ParseEditableField(object value, string name, string expectedFieldType)
 	{
 		if (value == null) return null;
 		var field = AsObject(value, $"editable field '{name}'");
@@ -349,7 +338,7 @@ internal static class CxfImportReader
 			throw new SerializationException($"The CXF editable field '{name}' fieldType must be '{expectedFieldType}'.");
 		string id = GetString(field, "id");
 		if (id != null) ValidateBase64Url(id, $"editable field '{name}' ID");
-		return new CxfExportWriter.CxfEditableField
+		return new CxfEditableField
 		{
 			Id = id,
 			FieldType = fieldType,
@@ -358,11 +347,11 @@ internal static class CxfImportReader
 		};
 	}
 
-	private static CxfExportWriter.CxfCredentialScope ParseCredentialScope(object value)
+	private static CxfCredentialScope ParseCredentialScope(object value)
 	{
 		if (value == null) return null;
 		var scope = AsObject(value, "credential scope");
-		return new CxfExportWriter.CxfCredentialScope
+		return new CxfCredentialScope
 		{
 			Urls = GetStringArray(scope, "urls", "credential scope URLs"),
 			AndroidApps = GetStringArray(scope, "androidApps", "credential scope Android apps"),
@@ -384,7 +373,7 @@ internal static class CxfImportReader
 		return strings;
 	}
 
-	private static CxfExportWriter.CxfCollection ParseCollection(object value)
+	private static CxfCollection ParseCollection(object value)
 	{
 		var collection = AsObject(value, "collection");
 		string id = GetRequiredString(collection, "id");
@@ -392,14 +381,14 @@ internal static class CxfImportReader
 			throw new SerializationException("The CXF collection ID must not be empty.");
 		string title = GetRequiredString(collection, "title");
 		var linkedItems = AsArray(GetValue(collection, "items"), "collection items");
-		var parsedLinkedItems = new CxfExportWriter.CxfLinkedItem[linkedItems.Length];
+		var parsedLinkedItems = new CxfLinkedItem[linkedItems.Length];
 		for (int i = 0; i < linkedItems.Length; i++)
 		{
 			var linkedItem = AsObject(linkedItems[i], "linked item");
 			string itemId = GetRequiredString(linkedItem, "item");
 			if (string.IsNullOrWhiteSpace(itemId))
 				throw new SerializationException("The CXF linked item ID must not be empty.");
-			parsedLinkedItems[i] = new CxfExportWriter.CxfLinkedItem
+			parsedLinkedItems[i] = new CxfLinkedItem
 			{
 				Item = itemId,
 				Account = GetString(linkedItem, "account"),
@@ -410,7 +399,7 @@ internal static class CxfImportReader
 		var subCollectionValues = subCollectionsValue == null
 			? Array.Empty<object>()
 			: AsArray(subCollectionsValue, "sub-collections");
-		var subCollections = new CxfExportWriter.CxfCollection[subCollectionValues.Length];
+		var subCollections = new CxfCollection[subCollectionValues.Length];
 		for (int i = 0; i < subCollectionValues.Length; i++)
 			subCollections[i] = ParseCollection(subCollectionValues[i]);
 
@@ -418,7 +407,7 @@ internal static class CxfImportReader
 		long? modifiedAt = GetNullableInt64(collection, "modifiedAt");
 		if (creationAt < 0 || modifiedAt < 0)
 			throw new SerializationException("The CXF collection timestamps must not be negative.");
-		return new CxfExportWriter.CxfCollection
+		return new CxfCollection
 		{
 			Id = id,
 			CreationAt = creationAt,
@@ -481,7 +470,7 @@ internal static class CxfImportReader
 		return GetValue(value, name) == null ? (long?)null : GetInt64(value, name);
 	}
 
-	private static void ValidateHeader(CxfExportWriter.CxfHeader document)
+	private static void ValidateHeader(CxfHeader document)
 	{
 		if (document?.Version == null)
 			throw new SerializationException("The CXF document has no version information.");
@@ -495,7 +484,7 @@ internal static class CxfImportReader
 			throw new SerializationException("The CXF document has no accounts array.");
 	}
 
-	private static PwEntry CreateItemEntry(CxfExportWriter.CxfItem item, bool useItemUuid)
+	private static PwEntry CreateItemEntry(CxfItem item, bool useItemUuid)
 	{
 		if (string.IsNullOrWhiteSpace(item.Id))
 			throw new InvalidDataException("A CXF item has no ID.");
@@ -526,7 +515,7 @@ internal static class CxfImportReader
 		return entry;
 	}
 
-	private static void AddBasicAuth(PwEntry entry, CxfExportWriter.CxfBasicAuth basicAuth)
+	private static void AddBasicAuth(PwEntry entry, CxfBasicAuth basicAuth)
 	{
 		entry.Strings.Set(PwDefs.UserNameField, new ProtectedString(false,
 			basicAuth.Username?.Value ?? string.Empty));
@@ -536,7 +525,7 @@ internal static class CxfImportReader
 			: new ProtectedString(true, password));
 	}
 
-	private static void AddTotp(PwEntry entry, CxfExportWriter.CxfTotp credential)
+	private static void AddTotp(PwEntry entry, CxfTotp credential)
 	{
 		byte[] secret = null;
 		string encodedSecret;
@@ -570,7 +559,7 @@ internal static class CxfImportReader
 		entry.Strings.Set(FieldTotpIssuer, new ProtectedString(false, credential.Issuer ?? string.Empty));
 	}
 
-	private static void AddPasskey(PwEntry entry, CxfExportWriter.CxfPasskey credential)
+	private static void AddPasskey(PwEntry entry, CxfPasskey credential)
 	{
 		if (string.IsNullOrWhiteSpace(credential.CredentialId))
 			throw new InvalidDataException("A CXF passkey has no credential ID.");
@@ -586,11 +575,11 @@ internal static class CxfImportReader
 		try
 		{
 			ValidatePkcs8PrivateKey(privateKey);
-			entry.Strings.Set(FieldCredentialId, new ProtectedString(true, credential.CredentialId));
-			entry.Strings.Set(FieldPrivateKey, new ProtectedString(true, EncodePkcs8Pem(privateKey)));
-			entry.Strings.Set(FieldRelyingParty, new ProtectedString(false, credential.RpId));
-			entry.Strings.Set(FieldUserHandle, new ProtectedString(true, credential.UserHandle));
-			entry.Strings.Set(FieldUsername, new ProtectedString(false, credential.Username));
+			entry.Strings.Set(FieldPasskeyCredentialId, new ProtectedString(true, credential.CredentialId));
+			entry.Strings.Set(FieldPasskeyPrivateKey, new ProtectedString(true, EncodePkcs8Pem(privateKey)));
+			entry.Strings.Set(FieldPasskeyRelyingParty, new ProtectedString(false, credential.RpId));
+			entry.Strings.Set(FieldPasskeyUserHandle, new ProtectedString(true, credential.UserHandle));
+			entry.Strings.Set(FieldPasskeyUsername, new ProtectedString(false, credential.Username));
 			entry.IconId = PwIcon.MultiKeys;
 		}
 		finally
@@ -640,7 +629,7 @@ internal static class CxfImportReader
 		return groups;
 	}
 
-	private static bool ResolveCollections(CxfExportWriter.CxfCollection[] collections, string accountId, PwGroup parentGroup,
+	private static bool ResolveCollections(CxfCollection[] collections, string accountId, PwGroup parentGroup,
 		Dictionary<string, PwGroup> groupsByUuid, List<GroupAddition> createdGroups,
 		Dictionary<string, PwGroup> linkedGroups, HashSet<string> warnedGroupIds, IStatusLogger statusLogger)
 	{
@@ -835,7 +824,7 @@ internal static class CxfImportReader
 
 	private sealed class ImportedEntry
 	{
-		internal CxfExportWriter.CxfAccount Account { get; set; }
+		internal CxfAccount Account { get; set; }
 		internal string ItemId { get; set; }
 		internal PwEntry Entry { get; set; }
 		internal PwGroup TargetGroup { get; set; }

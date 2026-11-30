@@ -14,23 +14,12 @@ using KeePassLib.Interfaces;
 using KeePassLib.Security;
 using KeePassLib.Utility;
 using SimpleBase;
+using static KeePassCXF.KeePassEntryFields;
 
 namespace KeePassCXF;
 
 internal static class CxfExportWriter
 {
-	private const string FieldCredentialId = "KPEX_PASSKEY_CREDENTIAL_ID";
-	private const string FieldPrivateKey = "KPEX_PASSKEY_PRIVATE_KEY_PEM";
-	private const string FieldRelyingParty = "KPEX_PASSKEY_RELYING_PARTY";
-	private const string FieldUserHandle = "KPEX_PASSKEY_USER_HANDLE";
-	private const string FieldUsername = "KPEX_PASSKEY_USERNAME";
-	private const string FieldTotpSecret = "TimeOtp-Secret";
-	private const string FieldTotpSecretHex = "TimeOtp-Secret-Hex";
-	private const string FieldTotpSecretBase32 = "TimeOtp-Secret-Base32";
-	private const string FieldTotpSecretBase64 = "TimeOtp-Secret-Base64";
-	private const string FieldTotpLength = "TimeOtp-Length";
-	private const string FieldTotpPeriod = "TimeOtp-Period";
-	private const string FieldTotpAlgorithm = "TimeOtp-Algorithm";
 	private const string ExporterRpId = "keepass.info";
 	private const string ExporterDisplayName = "KeePassCXF";
 
@@ -172,8 +161,8 @@ internal static class CxfExportWriter
 	}
 
 	private static bool HasPasskey(PwEntry entry) =>
-		entry.Strings.Exists(FieldCredentialId)
-		&& !string.IsNullOrEmpty(entry.Strings.ReadSafe(FieldCredentialId));
+		entry.Strings.Exists(FieldPasskeyCredentialId)
+		&& !string.IsNullOrEmpty(entry.Strings.ReadSafe(FieldPasskeyCredentialId));
 
 	private static bool HasBasicAuth(PwEntry entry) =>
 		!string.IsNullOrEmpty(entry.Strings.ReadSafe(PwDefs.UserNameField))
@@ -201,9 +190,9 @@ internal static class CxfExportWriter
 		{
 			if (HasPasskey(entry))
 			{
-				var credentialId = entry.Strings.ReadSafe(FieldCredentialId);
-				var relyingParty = entry.Strings.ReadSafe(FieldRelyingParty);
-				var privateKey = entry.Strings.GetSafe(FieldPrivateKey);
+				var credentialId = entry.Strings.ReadSafe(FieldPasskeyCredentialId);
+				var relyingParty = entry.Strings.ReadSafe(FieldPasskeyRelyingParty);
+				var privateKey = entry.Strings.GetSafe(FieldPasskeyPrivateKey);
 				if (string.IsNullOrEmpty(relyingParty))
 				{
 					error = $"Passkey entry '{entry.Strings.ReadSafe(PwDefs.TitleField)}' has no relying party ID and was not exported.";
@@ -223,9 +212,9 @@ internal static class CxfExportWriter
 					Type = "passkey",
 					CredentialId = credentialId,
 					RpId = relyingParty,
-					Username = entry.Strings.ReadSafe(FieldUsername),
+					Username = entry.Strings.ReadSafe(FieldPasskeyUsername),
 					UserDisplayName = string.Empty,
-					UserHandle = entry.Strings.ReadSafe(FieldUserHandle),
+					UserHandle = entry.Strings.ReadSafe(FieldPasskeyUserHandle),
 					Key = ToBase64Url(der),
 				});
 			}
@@ -467,118 +456,4 @@ internal static class CxfExportWriter
 
 	private static string ToBase64Url(byte[] value) =>
 		Convert.ToBase64String(value).TrimEnd('=').Replace('+', '-').Replace('/', '_');
-
-	[DataContract]
-	internal sealed class CxfHeader
-	{
-		[DataMember(Name = "version", Order = 0)] public CxfVersion Version { get; set; }
-		[DataMember(Name = "exporterRpId", Order = 1)] public string ExporterRpId { get; set; }
-		[DataMember(Name = "exporterDisplayName", Order = 2)] public string ExporterDisplayName { get; set; }
-		[DataMember(Name = "timestamp", Order = 3)] public long Timestamp { get; set; }
-		[DataMember(Name = "accounts", Order = 4)] public CxfAccount[] Accounts { get; set; }
-	}
-
-	[DataContract]
-	internal sealed class CxfVersion
-	{
-		[DataMember(Name = "major", Order = 0)] public int Major { get; set; }
-		[DataMember(Name = "minor", Order = 1)] public int Minor { get; set; }
-	}
-
-	[DataContract]
-	internal sealed class CxfAccount
-	{
-		[DataMember(Name = "id", Order = 0)] public string Id { get; set; }
-		[DataMember(Name = "username", Order = 1)] public string Username { get; set; }
-		[DataMember(Name = "email", Order = 2)] public string Email { get; set; }
-		[DataMember(Name = "collections", Order = 3)] public CxfCollection[] Collections { get; set; }
-		[DataMember(Name = "items", Order = 4)] public CxfItem[] Items { get; set; }
-	}
-
-	[DataContract]
-	internal sealed class CxfCollection
-	{
-		[DataMember(Name = "id", Order = 0)] public string Id { get; set; }
-		[DataMember(Name = "creationAt", Order = 1, EmitDefaultValue = false)] public long? CreationAt { get; set; }
-		[DataMember(Name = "modifiedAt", Order = 2, EmitDefaultValue = false)] public long? ModifiedAt { get; set; }
-		[DataMember(Name = "title", Order = 3)] public string Title { get; set; }
-		[DataMember(Name = "subtitle", Order = 4, EmitDefaultValue = false)] public string Subtitle { get; set; }
-		[DataMember(Name = "items", Order = 5)] public CxfLinkedItem[] Items { get; set; }
-		[DataMember(Name = "subCollections", Order = 6, EmitDefaultValue = false)] public CxfCollection[] SubCollections { get; set; }
-	}
-
-	[DataContract]
-	internal sealed class CxfLinkedItem
-	{
-		[DataMember(Name = "item", Order = 0)] public string Item { get; set; }
-		[DataMember(Name = "account", Order = 1, EmitDefaultValue = false)] public string Account { get; set; }
-	}
-
-	[DataContract]
-	internal sealed class CxfItem
-	{
-		[DataMember(Name = "id", Order = 0)] public string Id { get; set; }
-		[DataMember(Name = "creationAt", Order = 1, EmitDefaultValue = false)] public long? CreationAt { get; set; }
-		[DataMember(Name = "modifiedAt", Order = 2, EmitDefaultValue = false)] public long? ModifiedAt { get; set; }
-		[DataMember(Name = "title", Order = 3)] public string Title { get; set; }
-		[DataMember(Name = "subtitle", Order = 4, EmitDefaultValue = false)] public string Subtitle { get; set; }
-		[DataMember(Name = "favorite", Order = 5, EmitDefaultValue = false)] public bool Favorite { get; set; }
-		[DataMember(Name = "scope", Order = 6, EmitDefaultValue = false)] public CxfCredentialScope Scope { get; set; }
-		[DataMember(Name = "credentials", Order = 7)] public CxfCredential[] Credentials { get; set; }
-		[DataMember(Name = "tags", Order = 8, EmitDefaultValue = false)] public string[] Tags { get; set; }
-	}
-
-	[DataContract]
-	internal sealed class CxfCredentialScope
-	{
-		[DataMember(Name = "urls", Order = 0)] public string[] Urls { get; set; }
-		[DataMember(Name = "androidApps", Order = 1)] public string[] AndroidApps { get; set; }
-	}
-
-	[DataContract]
-	[KnownType(typeof(CxfBasicAuth))]
-	[KnownType(typeof(CxfPasskey))]
-	[KnownType(typeof(CxfTotp))]
-	internal abstract class CxfCredential
-	{
-		[DataMember(Name = "type", Order = 0)] public string Type { get; set; }
-	}
-
-	[DataContract]
-	internal sealed class CxfBasicAuth : CxfCredential
-	{
-		[DataMember(Name = "username", Order = 1, EmitDefaultValue = false)] public CxfEditableField Username { get; set; }
-		[DataMember(Name = "password", Order = 2, EmitDefaultValue = false)] public CxfEditableField Password { get; set; }
-	}
-
-	[DataContract]
-	internal sealed class CxfPasskey : CxfCredential
-	{
-		[DataMember(Name = "credentialId", Order = 1)] public string CredentialId { get; set; }
-		[DataMember(Name = "rpId", Order = 2)] public string RpId { get; set; }
-		[DataMember(Name = "username", Order = 3)] public string Username { get; set; }
-		[DataMember(Name = "userDisplayName", Order = 4)] public string UserDisplayName { get; set; }
-		[DataMember(Name = "userHandle", Order = 5)] public string UserHandle { get; set; }
-		[DataMember(Name = "key", Order = 6)] public string Key { get; set; }
-	}
-
-	[DataContract]
-	internal sealed class CxfTotp : CxfCredential
-	{
-		[DataMember(Name = "secret", Order = 1)] public string Secret { get; set; }
-		[DataMember(Name = "period", Order = 2)] public ushort Period { get; set; }
-		[DataMember(Name = "digits", Order = 3)] public ushort Digits { get; set; }
-		[DataMember(Name = "username", Order = 4, EmitDefaultValue = false)] public string Username { get; set; }
-		[DataMember(Name = "algorithm", Order = 5)] public string Algorithm { get; set; }
-		[DataMember(Name = "issuer", Order = 6, EmitDefaultValue = false)] public string Issuer { get; set; }
-	}
-
-	[DataContract]
-	internal sealed class CxfEditableField
-	{
-		[DataMember(Name = "id", Order = 0, EmitDefaultValue = false)] public string Id { get; set; }
-		[DataMember(Name = "fieldType", Order = 1)] public string FieldType { get; set; }
-		[DataMember(Name = "value", Order = 2)] public string Value { get; set; }
-		[DataMember(Name = "label", Order = 3, EmitDefaultValue = false)] public string Label { get; set; }
-	}
 }
