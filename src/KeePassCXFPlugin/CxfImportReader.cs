@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 using System;
 using System.Collections.Generic;
+using System.Formats.Asn1;
 using System.IO;
 using System.Linq;
 using System.Runtime.Serialization;
@@ -738,78 +739,63 @@ internal static class CxfImportReader
 
 	private static void ValidatePkcs8PrivateKey(byte[] data)
 	{
-		int offset = 0;
-		if (ReadDerElement(data, ref offset, 0x30) != data.Length)
-			throw new InvalidDataException("The CXF passkey key is not a valid PKCS#8 private key.");
-
-		int outerEnd = data.Length;
-		int versionEnd = ReadDerElement(data, ref offset, 0x02);
-		if (versionEnd - offset != 1 || (data[offset] != 0 && data[offset] != 1))
-			throw new InvalidDataException("The CXF passkey key has an invalid PKCS#8 version.");
-		offset = versionEnd;
-
-		int algorithmEnd = ReadDerElement(data, ref offset, 0x30);
-		int oidEnd = ReadDerElement(data, ref offset, 0x06);
-		if (oidEnd == offset || oidEnd > algorithmEnd)
-			throw new InvalidDataException("The CXF passkey key has an invalid algorithm identifier.");
-		offset = oidEnd;
-		if (offset < algorithmEnd)
+		try
 		{
-			byte parameterTag = data[offset];
-			if (parameterTag != 0x05 && parameterTag != 0x06 && parameterTag != 0x30)
-				throw new InvalidDataException("The CXF passkey key has an invalid algorithm parameter.");
-			offset = ReadDerElement(data, ref offset, parameterTag);
-		}
-		if (offset != algorithmEnd)
-			throw new InvalidDataException("The CXF passkey key has an invalid algorithm identifier.");
+			var reader = new AsnReader(data, AsnEncodingRules.DER);
+			var privateKeyInfo = reader.ReadSequence();
+			if (reader.HasData)
+				throw new InvalidDataException("The CXF passkey key has trailing DER data.");
 
-		int privateKeyEnd = ReadDerElement(data, ref offset, 0x04);
-		if (privateKeyEnd == offset)
-			throw new InvalidDataException("The CXF passkey key is empty.");
-		offset = privateKeyEnd;
-		while (offset < outerEnd)
-		{
-			byte tag = data[offset];
-			if (tag != 0xA0 && tag != 0x81)
-				throw new InvalidDataException("The CXF passkey key has invalid PKCS#8 data.");
-			offset = ReadDerElement(data, ref offset, tag);
-		}
-		if (offset != outerEnd)
-			throw new InvalidDataException("The CXF passkey key has invalid PKCS#8 data.");
-	}
+			var version = privateKeyInfo.ReadInteger();
+			if (version != 0 && version != 1)
+				throw new InvalidDataException("The CXF passkey key has an invalid PKCS#8 version.");
 
-	private static int ReadDerElement(byte[] data, ref int offset, byte expectedTag)
-	{
-		if (offset >= data.Length || data[offset++] != expectedTag || offset >= data.Length)
-			throw new InvalidDataException("The CXF passkey key has invalid DER encoding.");
-
-		int firstLength = data[offset++];
-		int length;
-		if ((firstLength & 0x80) == 0)
-		{
-			length = firstLength;
-		}
-		else
-		{
-			int lengthBytes = firstLength & 0x7f;
-			if (lengthBytes == 0 || lengthBytes > 4 || offset + lengthBytes > data.Length || data[offset] == 0)
-				throw new InvalidDataException("The CXF passkey key has invalid DER length encoding.");
-			length = 0;
-			for (int i = 0; i < lengthBytes; i++)
+			var algorithm = privateKeyInfo.ReadSequence();
+			algorithm.ReadObjectIdentifier();
+			if (algorithm.HasData)
 			{
-				if (length > (int.MaxValue - data[offset]) / 256)
-					throw new InvalidDataException("The CXF passkey key has an oversized DER length.");
-				length = (length << 8) | data[offset++];
+				var parameterTag = algorithm.PeekTag();
+				if (parameterTag.TagClass != TagClass.Universal
+					|| (parameterTag.TagValue != (int)UniversalTagNumber.Null
+						&& parameterTag.TagValue != (int)UniversalTagNumber.ObjectIdentifier
+						&& parameterTag.TagValue != (int)UniversalTagNumber.Sequence))
+					throw new InvalidDataException("The CXF passkey key has an invalid algorithm parameter.");
+
+				if (parameterTag.TagValue == (int)UniversalTagNumber.Null)
+					algorithm.ReadNull();
+				else if (parameterTag.TagValue == (int)UniversalTagNumber.ObjectIdentifier)
+					algorithm.ReadObjectIdentifier();
+				else
+					algorithm.ReadEncodedValue();
 			}
-			if (length < 128)
-				throw new InvalidDataException("The CXF passkey key has non-canonical DER length encoding.");
+			if (algorithm.HasData)
+				throw new InvalidDataException("The CXF passkey key has an invalid algorithm identifier.");
+
+			byte[] privateKey = privateKeyInfo.ReadOctetString();
+			try
+			{
+				if (privateKey.Length == 0)
+					throw new InvalidDataException("The CXF passkey key is empty.");
+			}
+			finally
+			{
+				MemUtil.ZeroByteArray(privateKey);
+			}
+
+			while (privateKeyInfo.HasData)
+			{
+				var optionalTag = privateKeyInfo.PeekTag();
+				if (optionalTag.TagClass != TagClass.ContextSpecific
+					|| (optionalTag.TagValue != 0 && optionalTag.TagValue != 1)
+					|| optionalTag.IsConstructed != (optionalTag.TagValue == 0))
+					throw new InvalidDataException("The CXF passkey key has invalid PKCS#8 data.");
+				privateKeyInfo.ReadEncodedValue();
+			}
 		}
-		if (length < 0 || length > data.Length - offset)
-			throw new InvalidDataException("The CXF passkey key is truncated.");
-		int end = offset + length;
-		if (expectedTag != 0x30 && expectedTag != 0x02 && expectedTag != 0x04 && expectedTag != 0x06 && expectedTag != 0xA0 && expectedTag != 0x81 && expectedTag != 0x05)
-			throw new InvalidDataException("The CXF passkey key contains unsupported DER data.");
-		return end;
+		catch (AsnContentException ex)
+		{
+			throw new InvalidDataException("The CXF passkey key has invalid DER encoding.", ex);
+		}
 	}
 
 	private static string EncodePkcs8Pem(byte[] der)

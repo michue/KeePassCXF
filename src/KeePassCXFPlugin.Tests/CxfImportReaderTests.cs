@@ -375,10 +375,13 @@ public class CxfImportReaderTests
 		}
 	}
 
-	[Fact]
-	public void Import_InvalidDerPrivateKey_DoesNotAddEntries()
+	[Theory]
+	[InlineData("AA")]
+	[InlineData("MAA")]
+	[InlineData("MAAA")]
+	public void Import_InvalidDerPrivateKey_DoesNotAddEntries(string invalidKey)
 	{
-		string malformed = Prefix + Passkey.Replace(PrivateKey, "AA") + Suffix;
+		string malformed = Prefix + Passkey.Replace(PrivateKey, invalidKey) + Suffix;
 		var database = NewDatabase();
 		using (var input = JsonStream(malformed))
 		{
