@@ -231,6 +231,29 @@ public class CxfImportReaderTests
 	}
 
 	[Fact]
+	public void Import_MapsCustomFieldsAndPreservesConcealedValues()
+	{
+		const string customFields = "{\"type\":\"custom-fields\",\"fields\":["
+			+ "{\"fieldType\":\"string\",\"value\":\"Research\",\"label\":\"department\"},"
+			+ "{\"fieldType\":\"concealed-string\",\"value\":\"recovery-secret\",\"label\":\"recovery-code\"},"
+			+ "{\"fieldType\":\"email\",\"value\":\"user@example.com\"},"
+			+ "{\"fieldType\":\"future-field-type\"}]}";
+		var database = NewDatabase();
+		using (var input = JsonStream(Prefix + customFields + Suffix))
+			new CxfFileFormatProvider().Import(database, input, new TestStatusLogger());
+
+		var entries = database.RootGroup.GetEntries(true);
+		Assert.Equal((uint)1, entries.UCount);
+		var entry = entries.GetAt(0);
+		Assert.Equal("Research", entry.Strings.ReadSafe("department"));
+		Assert.False(entry.Strings.GetSafe("department").IsProtected);
+		Assert.Equal("recovery-secret", entry.Strings.ReadSafe("recovery-code"));
+		Assert.True(entry.Strings.GetSafe("recovery-code").IsProtected);
+		Assert.Equal("user@example.com", entry.Strings.ReadSafe("CustomField1"));
+		Assert.False(entry.Strings.Exists("future-field-type"));
+	}
+
+	[Fact]
 	public void Import_MapsSubtitleAndFirstScopeUrlAndWarnsForMultipleUrls()
 	{
 		var database = NewDatabase();

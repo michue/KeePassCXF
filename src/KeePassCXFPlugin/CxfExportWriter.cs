@@ -67,7 +67,7 @@ internal static class CxfExportWriter
 		var serializer = new DataContractJsonSerializer(typeof(CxfHeader), new DataContractJsonSerializerSettings
 		{
 			EmitTypeInformation = EmitTypeInformation.Never,
-			KnownTypes = new[] { typeof(CxfBasicAuth), typeof(CxfPasskey), typeof(CxfTotp) },
+			KnownTypes = new[] { typeof(CxfBasicAuth), typeof(CxfPasskey), typeof(CxfTotp), typeof(CxfCustomFields) },
 		});
 		using (var json = new MemoryStream())
 		{
@@ -178,7 +178,7 @@ internal static class CxfExportWriter
 		|| entry.Strings.Exists(FieldTotpAlgorithm);
 
 	private static bool HasExportableCredentials(PwEntry entry) =>
-		HasPasskey(entry) || HasBasicAuth(entry) || HasTotpConfiguration(entry);
+		HasPasskey(entry) || HasBasicAuth(entry) || HasTotpConfiguration(entry) || GetCustomFields(entry).Length > 0;
 
 	private static bool TryCreateItem(PwEntry entry, out CxfItem item, out string error)
 	{
@@ -223,6 +223,9 @@ internal static class CxfExportWriter
 				if (!TryCreateTotp(entry, out var totp, out error)) return false;
 				credentials.Add(totp);
 			}
+			var customFields = GetCustomFields(entry);
+			if (customFields.Length > 0)
+				credentials.Add(new CxfCustomFields { Type = "custom-fields", Fields = customFields });
 			if (HasBasicAuth(entry))
 			{
 				string username = entry.Strings.ReadSafe(PwDefs.UserNameField);
@@ -280,6 +283,58 @@ internal static class CxfExportWriter
 		{
 			if (der != null) MemUtil.ZeroByteArray(der);
 		}
+	}
+
+	private static CxfEditableField[] GetCustomFields(PwEntry entry)
+	{
+		var fields = new List<CxfEditableField>();
+		foreach (var pair in entry.Strings)
+		{
+			if (string.IsNullOrEmpty(pair.Key) || IsMappedEntryField(pair.Key)) continue;
+			fields.Add(new CxfEditableField
+			{
+				FieldType = pair.Value.IsProtected ? "concealed-string" : "string",
+				Value = pair.Value.ReadString(),
+				Label = pair.Key,
+			});
+		}
+		return fields.ToArray();
+	}
+
+	private static bool IsMappedEntryField(string name)
+	{
+		if (string.Equals(name, PwDefs.TitleField, StringComparison.Ordinal)
+			|| string.Equals(name, PwDefs.UserNameField, StringComparison.Ordinal)
+			|| string.Equals(name, PwDefs.PasswordField, StringComparison.Ordinal)
+			|| string.Equals(name, PwDefs.UrlField, StringComparison.Ordinal)
+			|| string.Equals(name, PwDefs.NotesField, StringComparison.Ordinal)
+			|| string.Equals(name, FieldPasskeyCredentialId, StringComparison.Ordinal)
+			|| string.Equals(name, FieldPasskeyPrivateKey, StringComparison.Ordinal)
+			|| string.Equals(name, FieldPasskeyRelyingParty, StringComparison.Ordinal)
+			|| string.Equals(name, FieldPasskeyUserHandle, StringComparison.Ordinal)
+			|| string.Equals(name, FieldPasskeyUsername, StringComparison.Ordinal)
+			|| string.Equals(name, FieldTotpSecret, StringComparison.Ordinal)
+			|| string.Equals(name, FieldTotpSecretHex, StringComparison.Ordinal)
+			|| string.Equals(name, FieldTotpSecretBase32, StringComparison.Ordinal)
+			|| string.Equals(name, FieldTotpSecretBase64, StringComparison.Ordinal)
+			|| string.Equals(name, FieldTotpLength, StringComparison.Ordinal)
+			|| string.Equals(name, FieldTotpPeriod, StringComparison.Ordinal)
+			|| string.Equals(name, FieldTotpAlgorithm, StringComparison.Ordinal)
+			|| string.Equals(name, FieldTotpUsername, StringComparison.Ordinal)
+			|| string.Equals(name, FieldTotpIssuer, StringComparison.Ordinal))
+			return true;
+
+		return IsNumberedEntryField(name, FieldAndroidApp)
+			|| IsNumberedEntryField(name, FieldAndroidAppCertificate)
+			|| IsNumberedEntryField(name, FieldAndroidAppName);
+	}
+
+	private static bool IsNumberedEntryField(string name, string prefix)
+	{
+		if (!name.StartsWith(prefix, StringComparison.Ordinal) || name.Length == prefix.Length) return false;
+		for (int i = prefix.Length; i < name.Length; i++)
+			if (name[i] < '0' || name[i] > '9') return false;
+		return true;
 	}
 
 	private static CxfAndroidAppId[] GetAndroidApps(PwEntry entry)

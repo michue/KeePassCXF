@@ -61,6 +61,8 @@ internal static class CxfImportReader
 						.OfType<CxfBasicAuth>().ToArray();
 					var totps = (item.Credentials ?? Array.Empty<object>())
 						.OfType<CxfTotp>().ToArray();
+					var customFields = (item.Credentials ?? Array.Empty<object>())
+						.OfType<CxfCustomFields>().ToArray();
 					if (passkeys.Length > 1)
 						statusLogger.SetText($"Item '{item.Title ?? string.Empty}' contains multiple passkey credentials; each will be imported as a separate entry.", LogStatusType.Warning);
 					if (basicAuths.Length > 1)
@@ -69,7 +71,8 @@ internal static class CxfImportReader
 						statusLogger.SetText($"Item '{item.Title ?? string.Empty}' contains multiple TOTP credentials; each will be imported as a separate entry.", LogStatusType.Warning);
 					if (item.Scope?.Urls != null && item.Scope.Urls.Length > 1)
 						statusLogger.SetText($"Item '{item.Title ?? string.Empty}' specifies multiple scope URLs; only the first URL will be imported.", LogStatusType.Warning);
-					if (passkeys.Length == 0 && basicAuths.Length == 0 && totps.Length == 0) continue;
+					if (passkeys.Length == 0 && basicAuths.Length == 0 && totps.Length == 0
+						&& !customFields.Any(fields => fields.Fields.Length > 0)) continue;
 
 					var entry = CreateItemEntry(item, true);
 					if (basicAuths.Length > 0)
@@ -89,6 +92,13 @@ internal static class CxfImportReader
 					{
 						if (!statusLogger.ContinueWork()) return;
 						AddTotp(entry, totps[0]);
+						credentialsRead++;
+					}
+					foreach (var fields in customFields)
+					{
+						if (fields.Fields.Length == 0) continue;
+						if (!statusLogger.ContinueWork()) return;
+						AddCustomFields(entry, fields);
 						credentialsRead++;
 					}
 					importedEntries.Add(new ImportedEntry
@@ -257,6 +267,12 @@ internal static class CxfImportReader
 						continue;
 					}
 
+					if (string.Equals(type, "custom-fields", StringComparison.Ordinal))
+					{
+						credentials.Add(ParseCustomFields(credential, type));
+						continue;
+					}
+
 					// Credential type not yet implemented; ignore it.
 				}
 
@@ -296,6 +312,50 @@ internal static class CxfImportReader
 			Accounts = parsedAccounts.ToArray(),
 		};
 	}
+
+	private static CxfCustomFields ParseCustomFields(Dictionary<string, object> credential, string type)
+	{
+		string id = GetString(credential, "id");
+		if (id != null) ValidateBase64Url(id, "custom-fields ID");
+		var fieldValues = AsArray(GetValue(credential, "fields"), "custom fields");
+		var fields = new List<CxfEditableField>();
+		foreach (object fieldValue in fieldValues)
+		{
+			var field = AsObject(fieldValue, "custom field");
+			string fieldType = GetRequiredString(field, "fieldType");
+			if (!IsSupportedCustomFieldType(fieldType)) continue;
+
+			string fieldId = GetString(field, "id");
+			if (fieldId != null) ValidateBase64Url(fieldId, "custom field ID");
+			fields.Add(new CxfEditableField
+			{
+				Id = fieldId,
+				FieldType = fieldType,
+				Value = GetRequiredString(field, "value"),
+				Label = GetString(field, "label"),
+			});
+		}
+
+		return new CxfCustomFields
+		{
+			Type = type,
+			Id = id,
+			Label = GetString(credential, "label"),
+			Fields = fields.ToArray(),
+		};
+	}
+
+	private static bool IsSupportedCustomFieldType(string fieldType) =>
+		string.Equals(fieldType, "string", StringComparison.Ordinal)
+		|| string.Equals(fieldType, "concealed-string", StringComparison.Ordinal)
+		|| string.Equals(fieldType, "email", StringComparison.Ordinal)
+		|| string.Equals(fieldType, "number", StringComparison.Ordinal)
+		|| string.Equals(fieldType, "boolean", StringComparison.Ordinal)
+		|| string.Equals(fieldType, "date", StringComparison.Ordinal)
+		|| string.Equals(fieldType, "year-month", StringComparison.Ordinal)
+		|| string.Equals(fieldType, "wifi-network-security-type", StringComparison.Ordinal)
+		|| string.Equals(fieldType, "country-code", StringComparison.Ordinal)
+		|| string.Equals(fieldType, "subdivision-code", StringComparison.Ordinal);
 
 	private static CxfTotp ParseTotp(Dictionary<string, object> credential, string type)
 	{
@@ -563,6 +623,23 @@ internal static class CxfImportReader
 		entry.Strings.Set(PwDefs.PasswordField, string.IsNullOrEmpty(password)
 			? ProtectedString.EmptyEx
 			: new ProtectedString(true, password));
+	}
+
+	private static void AddCustomFields(PwEntry entry, CxfCustomFields customFields)
+	{
+		int unnamedFieldIndex = 0;
+		foreach (var field in customFields.Fields)
+		{
+			string baseName = string.IsNullOrWhiteSpace(field.Label)
+				? "CustomField" + (++unnamedFieldIndex).ToString(System.Globalization.CultureInfo.InvariantCulture)
+				: field.Label;
+			string name = baseName;
+			for (int duplicate = 2; entry.Strings.Exists(name); duplicate++)
+				name = baseName + " (" + duplicate.ToString(System.Globalization.CultureInfo.InvariantCulture) + ")";
+
+			bool isProtected = string.Equals(field.FieldType, "concealed-string", StringComparison.Ordinal);
+			entry.Strings.Set(name, new ProtectedString(isProtected, field.Value));
+		}
 	}
 
 	private static void AddTotp(PwEntry entry, CxfTotp credential)

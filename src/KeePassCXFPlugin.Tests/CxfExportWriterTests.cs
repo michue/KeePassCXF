@@ -139,6 +139,43 @@ public class CxfExportWriterTests
 	}
 
 	[Fact]
+	public void Export_MapsRemainingStringFieldsToCustomFieldsAndKeepsProtectionSemantics()
+	{
+		var database = NewDatabase();
+		var entry = new PwEntry(true, true);
+		entry.Strings.Set(PwDefs.TitleField, new ProtectedString(false, "Custom-only entry"));
+		entry.Strings.Set("department", new ProtectedString(false, "Research"));
+		entry.Strings.Set("recovery-code", new ProtectedString(true, "secret-value"));
+		entry.Strings.Set(FieldPasskeyUsername, new ProtectedString(false, "passkey-user"));
+		entry.Strings.Set(FieldTotpIssuer, new ProtectedString(false, "issuer"));
+		entry.Strings.Set(FieldAndroidApp + "1", new ProtectedString(false, "com.example.app"));
+		database.RootGroup.AddEntry(entry, true);
+		using var output = new MemoryStream();
+
+		bool exported = CxfExportWriter.Export(new PwExportInfo(database.RootGroup, database), output, new TestStatusLogger());
+
+		Assert.True(exported);
+		var document = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(Encoding.UTF8.GetString(output.ToArray()));
+		var accounts = (IList)document["accounts"];
+		var account = (Dictionary<string, object>)accounts[0];
+		var items = (IList)account["items"];
+		var item = (Dictionary<string, object>)items[0];
+		var credentials = (IList)item["credentials"];
+		var customFields = Assert.IsType<Dictionary<string, object>>(credentials[0]);
+		Assert.Equal("custom-fields", customFields["type"]);
+		var fields = (IList)customFields["fields"];
+		Assert.Equal(2, fields.Count);
+		var fieldsByLabel = fields.Cast<Dictionary<string, object>>()
+			.ToDictionary(field => (string)field["label"]);
+		var department = fieldsByLabel["department"];
+		Assert.Equal("string", department["fieldType"]);
+		Assert.Equal("Research", department["value"]);
+		var recoveryCode = fieldsByLabel["recovery-code"];
+		Assert.Equal("concealed-string", recoveryCode["fieldType"]);
+		Assert.Equal("secret-value", recoveryCode["value"]);
+	}
+
+	[Fact]
 	public void Export_MapsNumberedAndroidAppFieldsToCredentialScope()
 	{
 		var database = NewDatabase();
