@@ -13,17 +13,12 @@ using KeePassLib.Keys;
 using KeePassLib.Security;
 using KeePassLib.Serialization;
 using Xunit;
+using static KeePassCXF.KeePassEntryFields;
 
 namespace KeePassCXFPlugin.Tests;
 
 public class CxfExportWriterTests
 {
-	private const string FieldCredentialId = "KPEX_PASSKEY_CREDENTIAL_ID";
-	private const string FieldPrivateKey = "KPEX_PASSKEY_PRIVATE_KEY_PEM";
-	private const string FieldRelyingParty = "KPEX_PASSKEY_RELYING_PARTY";
-	private const string FieldUserHandle = "KPEX_PASSKEY_USER_HANDLE";
-	private const string FieldUsername = "KPEX_PASSKEY_USERNAME";
-
 	[Fact]
 	public void Export_WritesPasskeyAsCxfJsonAndUsesPkcs8DerBase64Url()
 	{
@@ -159,10 +154,10 @@ public class CxfExportWriterTests
 	}
 
 	[Theory]
-	[InlineData("TimeOtp-Secret", "foo")]
-	[InlineData("TimeOtp-Secret-Hex", "666f6f")]
-	[InlineData("TimeOtp-Secret-Base32", "MZXW6")]
-	[InlineData("TimeOtp-Secret-Base64", "Zm9v")]
+	[InlineData(FieldTotpSecret, "foo")]
+	[InlineData(FieldTotpSecretHex, "666f6f")]
+	[InlineData(FieldTotpSecretBase32, "MZXW6")]
+	[InlineData(FieldTotpSecretBase64, "Zm9v")]
 	public void Export_MapsKeePassTotpSecretEncodingsToBase32(string secretField, string secret)
 	{
 		var database = NewDatabase();
@@ -187,7 +182,7 @@ public class CxfExportWriterTests
 		var entry = new PwEntry(true, true);
 		entry.Strings.Set(PwDefs.TitleField, new ProtectedString(false, "Item title"));
 		entry.Strings.Set(PwDefs.UserNameField, new ProtectedString(false, "entry-user"));
-		entry.Strings.Set("TimeOtp-Secret-Base32", new ProtectedString(true, "MZXW6"));
+		entry.Strings.Set(FieldTotpSecretBase32, new ProtectedString(true, "MZXW6"));
 		database.RootGroup.AddEntry(entry, true);
 		using var output = new MemoryStream();
 
@@ -205,10 +200,10 @@ public class CxfExportWriterTests
 		var database = NewDatabase();
 		var entry = new PwEntry(true, true);
 		entry.Strings.Set(PwDefs.TitleField, new ProtectedString(false, "Example"));
-		entry.Strings.Set("TimeOtp-Secret-Base32", new ProtectedString(true, "JBSWY3DPEHPK3PXP"));
-		entry.Strings.Set("TimeOtp-Length", new ProtectedString(false, "8"));
-		entry.Strings.Set("TimeOtp-Period", new ProtectedString(false, "45"));
-		entry.Strings.Set("TimeOtp-Algorithm", new ProtectedString(false, "HMAC-SHA-512"));
+		entry.Strings.Set(FieldTotpSecretBase32, new ProtectedString(true, "JBSWY3DPEHPK3PXP"));
+		entry.Strings.Set(FieldTotpLength, new ProtectedString(false, "8"));
+		entry.Strings.Set(FieldTotpPeriod, new ProtectedString(false, "45"));
+		entry.Strings.Set(FieldTotpAlgorithm, new ProtectedString(false, "HMAC-SHA-512"));
 		database.RootGroup.AddEntry(entry, true);
 		using var output = new MemoryStream();
 
@@ -224,8 +219,8 @@ public class CxfExportWriterTests
 	{
 		var database = NewDatabase();
 		var entry = new PwEntry(true, true);
-		entry.Strings.Set("TimeOtp-Secret-Base32", new ProtectedString(true, "MZXW6"));
-		entry.Strings.Set("TimeOtp-Secret-Hex", new ProtectedString(true, "666f6f"));
+		entry.Strings.Set(FieldTotpSecretBase32, new ProtectedString(true, "MZXW6"));
+		entry.Strings.Set(FieldTotpSecretHex, new ProtectedString(true, "666f6f"));
 		database.RootGroup.AddEntry(entry, true);
 		using var output = new MemoryStream();
 
@@ -236,14 +231,14 @@ public class CxfExportWriterTests
 	}
 
 	[Theory]
-	[InlineData("TimeOtp-Length", "9")]
-	[InlineData("TimeOtp-Period", "0")]
-	[InlineData("TimeOtp-Algorithm", "HMAC-SHA-384")]
+	[InlineData(FieldTotpLength, "9")]
+	[InlineData(FieldTotpPeriod, "0")]
+	[InlineData(FieldTotpAlgorithm, "HMAC-SHA-384")]
 	public void Export_RejectsInvalidTotpParametersWithoutWritingPayload(string field, string value)
 	{
 		var database = NewDatabase();
 		var entry = new PwEntry(true, true);
-		entry.Strings.Set("TimeOtp-Secret-Base32", new ProtectedString(true, "MZXW6"));
+		entry.Strings.Set(FieldTotpSecretBase32, new ProtectedString(true, "MZXW6"));
 		entry.Strings.Set(field, new ProtectedString(false, value));
 		database.RootGroup.AddEntry(entry, true);
 		using var output = new MemoryStream();
@@ -297,7 +292,7 @@ public class CxfExportWriterTests
 	public void Export_WithMalformedPrivateKeyReturnsFalseWithoutWritingPayload()
 	{
 		var entry = NewPasskeyEntry(new byte[] { 0x30 });
-		entry.Strings.Set(FieldPrivateKey, new ProtectedString(true, "not a PEM key"));
+		entry.Strings.Set(FieldPasskeyPrivateKey, new ProtectedString(true, "not a PEM key"));
 		var database = NewDatabase();
 		database.RootGroup.AddEntry(entry, true);
 		using var output = new MemoryStream();
@@ -324,12 +319,12 @@ public class CxfExportWriterTests
 		var entry = new PwEntry(true, true);
 		entry.Strings.Set(PwDefs.TitleField, new ProtectedString(false, "Example passkey"));
 		entry.Strings.Set(PwDefs.UserNameField, new ProtectedString(false, "account-user"));
-		entry.Strings.Set(FieldCredentialId, new ProtectedString(true, "Y3JlZGVudGlhbElk"));
-		entry.Strings.Set(FieldPrivateKey, new ProtectedString(true,
+		entry.Strings.Set(FieldPasskeyCredentialId, new ProtectedString(true, "Y3JlZGVudGlhbElk"));
+		entry.Strings.Set(FieldPasskeyPrivateKey, new ProtectedString(true,
 			"-----BEGIN PRIVATE KEY-----\r\n" + encodedKey + "\r\n-----END PRIVATE KEY-----\r\n"));
-		entry.Strings.Set(FieldRelyingParty, new ProtectedString(false, "example.com"));
-		entry.Strings.Set(FieldUserHandle, new ProtectedString(true, "dXNlci1oYW5kbGU"));
-		entry.Strings.Set(FieldUsername, new ProtectedString(false, "passkey-user"));
+		entry.Strings.Set(FieldPasskeyRelyingParty, new ProtectedString(false, "example.com"));
+		entry.Strings.Set(FieldPasskeyUserHandle, new ProtectedString(true, "dXNlci1oYW5kbGU"));
+		entry.Strings.Set(FieldPasskeyUsername, new ProtectedString(false, "passkey-user"));
 		return entry;
 	}
 

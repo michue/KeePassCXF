@@ -13,6 +13,7 @@ using KeePassLib.Keys;
 using KeePassLib.Security;
 using KeePassLib.Serialization;
 using Xunit;
+using static KeePassCXF.KeePassEntryFields;
 
 namespace KeePassCXFPlugin.Tests;
 
@@ -79,13 +80,13 @@ public class CxfImportReaderTests
 
 		var entry = database.RootGroup.GetEntries(true).GetAt(0);
 		Assert.Equal(string.Empty, entry.Strings.ReadSafe(PwDefs.UserNameField));
-		Assert.Equal("MZXW6", entry.Strings.ReadSafe("TimeOtp-Secret-Base32"));
-		Assert.True(entry.Strings.GetSafe("TimeOtp-Secret-Base32").IsProtected);
-		Assert.Equal("30", entry.Strings.ReadSafe("TimeOtp-Period"));
-		Assert.Equal("6", entry.Strings.ReadSafe("TimeOtp-Length"));
-		Assert.Equal("HMAC-SHA-1", entry.Strings.ReadSafe("TimeOtp-Algorithm"));
-		Assert.Equal("totp-user", entry.Strings.ReadSafe("TimeOtp-Username"));
-		Assert.Equal("Totp Issuer", entry.Strings.ReadSafe("TimeOtp-Issuer"));
+		Assert.Equal("MZXW6", entry.Strings.ReadSafe(FieldTotpSecretBase32));
+		Assert.True(entry.Strings.GetSafe(FieldTotpSecretBase32).IsProtected);
+		Assert.Equal("30", entry.Strings.ReadSafe(FieldTotpPeriod));
+		Assert.Equal("6", entry.Strings.ReadSafe(FieldTotpLength));
+		Assert.Equal("HMAC-SHA-1", entry.Strings.ReadSafe(FieldTotpAlgorithm));
+		Assert.Equal("totp-user", entry.Strings.ReadSafe(FieldTotpUsername));
+		Assert.Equal("Totp Issuer", entry.Strings.ReadSafe(FieldTotpIssuer));
 	}
 
 	[Fact]
@@ -102,18 +103,18 @@ public class CxfImportReaderTests
 		var first = entries.GetAt(0);
 		Assert.Equal("login-user", first.Strings.ReadSafe(PwDefs.UserNameField));
 		Assert.Equal("login-password", first.Strings.ReadSafe(PwDefs.PasswordField));
-		Assert.Equal("MZXW6", first.Strings.ReadSafe("TimeOtp-Secret-Base32"));
+		Assert.Equal("MZXW6", first.Strings.ReadSafe(FieldTotpSecretBase32));
 		Assert.Equal("login-user", first.Strings.ReadSafe(PwDefs.UserNameField));
-		Assert.Equal("totp-user", first.Strings.ReadSafe("TimeOtp-Username"));
-		Assert.Equal("Totp Issuer", first.Strings.ReadSafe("TimeOtp-Issuer"));
+		Assert.Equal("totp-user", first.Strings.ReadSafe(FieldTotpUsername));
+		Assert.Equal("Totp Issuer", first.Strings.ReadSafe(FieldTotpIssuer));
 		var second = entries.GetAt(1);
-		Assert.Equal("JBSWY3DPEHPK3PXP", second.Strings.ReadSafe("TimeOtp-Secret-Base32"));
-		Assert.Equal("45", second.Strings.ReadSafe("TimeOtp-Period"));
-		Assert.Equal("8", second.Strings.ReadSafe("TimeOtp-Length"));
-		Assert.Equal("HMAC-SHA-512", second.Strings.ReadSafe("TimeOtp-Algorithm"));
+		Assert.Equal("JBSWY3DPEHPK3PXP", second.Strings.ReadSafe(FieldTotpSecretBase32));
+		Assert.Equal("45", second.Strings.ReadSafe(FieldTotpPeriod));
+		Assert.Equal("8", second.Strings.ReadSafe(FieldTotpLength));
+		Assert.Equal("HMAC-SHA-512", second.Strings.ReadSafe(FieldTotpAlgorithm));
 		Assert.Equal(string.Empty, second.Strings.ReadSafe(PwDefs.UserNameField));
-		Assert.Equal(string.Empty, second.Strings.ReadSafe("TimeOtp-Username"));
-		Assert.Equal(string.Empty, second.Strings.ReadSafe("TimeOtp-Issuer"));
+		Assert.Equal(string.Empty, second.Strings.ReadSafe(FieldTotpUsername));
+		Assert.Equal(string.Empty, second.Strings.ReadSafe(FieldTotpIssuer));
 		Assert.Single(logger.Warnings);
 		Assert.Contains("multiple TOTP credentials", logger.Warnings[0]);
 		Assert.Contains("separate entry", logger.Warnings[0]);
