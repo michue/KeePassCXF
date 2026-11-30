@@ -1,0 +1,38 @@
+# KeePassCXF Plugin Design Notes
+
+## Purpose and structure
+
+KeePassCXF is a KeePass file-format plugin for importing and exporting Client Exchange Format (CXF) JSON. The plugin targets .NET Framework 4.8 and integrates through KeePass's `FileFormatProvider` API.
+
+- `CxfFileFormatProvider.cs` advertises import/export support and delegates to the reader and writer.
+- `CxfImportReader.cs` parses CXF JSON, validates document fields, creates KeePass entries and groups, and reports progress/warnings through `IStatusLogger`.
+- `CxfExportWriter.cs` maps KeePass entries and groups to CXF contracts and serializes the document.
+- `KeePassCXFPlugin.Tests` contains import/export regression tests and synthetic import fixtures.
+
+Keep CXF wire contracts and KeePass mapping logic aligned. Prefer extending the existing reader/writer and contract types over duplicating serialization or mapping logic.
+
+## Import and export behavior
+
+- CXF item IDs and collection IDs are base64url-encoded KeePass UUID bytes when possible. Imported item IDs become entry UUIDs when they decode to a valid non-zero 16-byte UUID. Additional entries created for credentials in the same item receive their own UUIDs.
+- Collections map to KeePass groups. Reuse an existing group with the same UUID without overwriting its metadata, and warn when reusing it. If no matching UUID exists, create a group from the imported collection. Collection item links determine the target group for imported entries.
+- Export collection hierarchy and entry links. Omit collections and entries under the database's configured Recycle Bin and entry-template group; zero/unset system-group UUIDs do not exclude a group.
+- Export an entry when it has a Passkey, BasicAuth, or both. Skip entries with neither. BasicAuth uses KeePass's standard username/password fields; password values and passkey key material must remain protected in KeePass.
+- Import the first BasicAuth and first Passkey credential onto one base KeePass entry. Import each additional BasicAuth or Passkey credential as a separate entry with the item's metadata. Warn when an item has multiple credentials of either type.
+- Do not use account username or email as a fallback for an entry username. Missing BasicAuth usernames remain empty. A passkey's own username is stored in the plugin's passkey-specific field.
+- Map non-empty entry notes to item `subtitle`, the entry URL to the first `scope.urls` value, and entry tags to item `tags`. On import, use the subtitle as notes and the first scope URL as the entry URL; warn when multiple scope URLs are present. Omit optional export properties when empty.
+- The optional item `favorite` flag is represented in the CXF model but is not used to change KeePass state.
+- BasicAuth editable fields use CXF `fieldType` values `string` and `concealed-string`. Exported labels use KeePass's localized strings. Optional editable-field IDs are base64url validated on import; labels are parsed as strings.
+- The importer handles `basic-auth` and `passkey` credential types. Unknown credential types are currently ignored. Keep import validation explicit; malformed required values should fail with an actionable error rather than silently creating incomplete credentials.
+
+## Security and robustness
+
+- Treat exported passkey private keys and BasicAuth passwords as secrets. Do not log, include in test output, or commit real credential material. Use synthetic test keys and credentials only.
+- Keep private-key parsing/validation strict, use the existing protected KeePass string APIs for secrets, and clear temporary decoded key buffers when finished.
+- Preserve explicit import/export errors and warnings via KeePass status logging. Avoid success-shaped fallbacks for malformed CXF data.
+- CXF optional properties should be omitted when empty; do not emit empty optional metadata just to simplify serialization.
+
+## Testing and development
+
+- Add or update focused tests for wire format, mapping, invalid input, warnings, and credential combinations when changing behavior.
+- KeePass has static initialization that can race when tests run in parallel. Run the test executable serially when validating: `src\KeePassCXFPlugin.Tests\bin\Debug\net48\KeePassCXFPlugin.Tests.exe -parallelMode none` (adjust configuration/output path as needed).
+- A running KeePass process can lock the plugin DLL in `build\KeePass\plugins`; close KeePass before relying on the post-build copy or testing changes through the running application.
