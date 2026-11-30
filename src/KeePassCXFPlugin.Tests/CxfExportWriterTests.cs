@@ -1,10 +1,13 @@
 ﻿// SPDX-FileCopyrightText: Copyright (C) 2026 Michael Hüpkes
 // SPDX-License-Identifier: GPL-3.0-or-later
 using System;
+using System.Collections;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Web.Script.Serialization;
 using KeePass.DataExchange;
 using KeePassCXF;
 using KeePassLib;
@@ -133,6 +136,42 @@ public class CxfExportWriterTests
 		Assert.DoesNotContain("\"title\":\"Recycle Bin child\"", compactJson);
 		Assert.DoesNotContain("\"title\":\"Entry templates\"", compactJson);
 		Assert.DoesNotContain("\"title\":\"Templates child\"", compactJson);
+	}
+
+	[Fact]
+	public void Export_MapsNumberedAndroidAppFieldsToCredentialScope()
+	{
+		var database = NewDatabase();
+		var entry = new PwEntry(true, true);
+		entry.Strings.Set(PwDefs.TitleField, new ProtectedString(false, "Android app login"));
+		entry.Strings.Set(PwDefs.UserNameField, new ProtectedString(false, "app-user"));
+		entry.Strings.Set(FieldAndroidApp + "1", new ProtectedString(false, "com.example.first"));
+		entry.Strings.Set(FieldAndroidAppCertificate + "1", new ProtectedString(false, "sha256/first-fingerprint"));
+		entry.Strings.Set(FieldAndroidAppName + "1", new ProtectedString(false, "First app"));
+		entry.Strings.Set(FieldAndroidApp + "2", new ProtectedString(false, "com.example.second"));
+		database.RootGroup.AddEntry(entry, true);
+		using var output = new MemoryStream();
+
+		bool exported = CxfExportWriter.Export(new PwExportInfo(database.RootGroup, database), output, new TestStatusLogger());
+
+		Assert.True(exported);
+		var document = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(Encoding.UTF8.GetString(output.ToArray()));
+		var accounts = (IList)document["accounts"];
+		var account = (Dictionary<string, object>)accounts[0];
+		var items = (IList)account["items"];
+		var item = (Dictionary<string, object>)items[0];
+		var scope = (Dictionary<string, object>)item["scope"];
+		Assert.Empty((IList)scope["urls"]);
+		var androidApps = (IList)scope["androidApps"];
+		Assert.Equal(2, androidApps.Count);
+		var first = (Dictionary<string, object>)androidApps[0];
+		Assert.Equal("com.example.first", first["bundleId"]);
+		Assert.False(first.ContainsKey("certificate"));
+		Assert.False(first.ContainsKey("name"));
+		var second = (Dictionary<string, object>)androidApps[1];
+		Assert.Equal("com.example.second", second["bundleId"]);
+		Assert.False(second.ContainsKey("certificate"));
+		Assert.False(second.ContainsKey("name"));
 	}
 
 	[Theory]

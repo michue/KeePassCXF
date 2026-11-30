@@ -68,7 +68,22 @@ internal sealed class CxfItem
 internal sealed class CxfCredentialScope
 {
 	[DataMember(Name = "urls", Order = 0)] public string[] Urls { get; set; }
-	[DataMember(Name = "androidApps", Order = 1)] public string[] AndroidApps { get; set; }
+	[DataMember(Name = "androidApps", Order = 1)] public CxfAndroidAppId[] AndroidApps { get; set; }
+}
+
+[DataContract]
+internal sealed class CxfAndroidAppId
+{
+	[DataMember(Name = "bundleId", Order = 0)] public string BundleId { get; set; }
+	[DataMember(Name = "certificate", Order = 1, EmitDefaultValue = false)] public CxfAndroidAppCertificateFingerprint Certificate { get; set; }
+	[DataMember(Name = "name", Order = 2, EmitDefaultValue = false)] public string Name { get; set; }
+}
+
+[DataContract]
+internal sealed class CxfAndroidAppCertificateFingerprint
+{
+	[DataMember(Name = "fingerprint", Order = 0)] public string Fingerprint { get; set; }
+	[DataMember(Name = "hashAlg", Order = 1)] public string HashAlg { get; set; }
 }
 
 [DataContract]

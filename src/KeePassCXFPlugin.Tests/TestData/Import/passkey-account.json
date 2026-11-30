@@ -15,6 +15,13 @@
 					"creationAt": 1705142400,
 					"modifiedAt": 1705228800,
 					"title": "Example passkey",
+					"scope": {
+						"urls": [],
+						"androidApps": [
+							{ "bundleId": "com.example.one" },
+						{ "bundleId": "com.example.two" }
+						]
+					},
 					"credentials": [
 						{
 							"type": "passkey",

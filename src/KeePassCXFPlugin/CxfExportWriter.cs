@@ -245,6 +245,12 @@ internal static class CxfExportWriter
 				});
 			}
 			string url = entry.Strings.ReadSafe(PwDefs.UrlField);
+			var androidApps = GetAndroidApps(entry);
+			CxfCredentialScope scope = string.IsNullOrEmpty(url) && androidApps.Length == 0 ? null : new CxfCredentialScope
+			{
+				Urls = string.IsNullOrEmpty(url) ? Array.Empty<string>() : new[] { url },
+				AndroidApps = androidApps,
+			};
 			item = new CxfItem
 			{
 				Id = ToBase64Url(entry.Uuid.UuidBytes),
@@ -254,7 +260,7 @@ internal static class CxfExportWriter
 				Subtitle = string.IsNullOrEmpty(entry.Strings.ReadSafe(PwDefs.NotesField))
 					? null
 					: entry.Strings.ReadSafe(PwDefs.NotesField),
-				Scope = string.IsNullOrEmpty(url) ? null : new CxfCredentialScope { Urls = new[] { url }, AndroidApps = Array.Empty<string>() },
+				Scope = scope,
 				Credentials = credentials.ToArray(),
 				Tags = entry.Tags.Count == 0 ? null : entry.Tags.ToArray(),
 			};
@@ -274,6 +280,22 @@ internal static class CxfExportWriter
 		{
 			if (der != null) MemUtil.ZeroByteArray(der);
 		}
+	}
+
+	private static CxfAndroidAppId[] GetAndroidApps(PwEntry entry)
+	{
+		var androidApps = new List<CxfAndroidAppId>();
+		for (uint index = 1; ; index++)
+		{
+			string suffix = index.ToString(CultureInfo.InvariantCulture);
+			string bundleIdField = FieldAndroidApp + suffix;
+			if (!entry.Strings.Exists(bundleIdField)) break;
+			string bundleId = entry.Strings.ReadSafe(bundleIdField);
+			if (string.IsNullOrWhiteSpace(bundleId)) continue;
+
+			androidApps.Add(new CxfAndroidAppId { BundleId = bundleId });
+		}
+		return androidApps.ToArray();
 	}
 
 	private static bool TryCreateTotp(PwEntry entry, out CxfTotp totp, out string error)

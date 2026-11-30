@@ -355,8 +355,41 @@ internal static class CxfImportReader
 		return new CxfCredentialScope
 		{
 			Urls = GetStringArray(scope, "urls", "credential scope URLs"),
-			AndroidApps = GetStringArray(scope, "androidApps", "credential scope Android apps"),
+			AndroidApps = GetAndroidApps(scope),
 		};
+	}
+
+	private static CxfAndroidAppId[] GetAndroidApps(Dictionary<string, object> scope)
+	{
+		object value = GetValue(scope, "androidApps");
+		if (value == null) return Array.Empty<CxfAndroidAppId>();
+		var array = AsArray(value, "credential scope Android apps");
+		var apps = new CxfAndroidAppId[array.Length];
+		for (int i = 0; i < array.Length; i++)
+		{
+			var app = AsObject(array[i], "credential scope Android app");
+			object certificateValue = GetValue(app, "certificate");
+			CxfAndroidAppCertificateFingerprint certificate = null;
+			if (certificateValue != null)
+			{
+				var certificateObject = AsObject(certificateValue, "Android app certificate");
+				string fingerprint = GetRequiredString(certificateObject, "fingerprint");
+				ValidateBase64Url(fingerprint, "Android app certificate fingerprint");
+				certificate = new CxfAndroidAppCertificateFingerprint
+				{
+					Fingerprint = fingerprint,
+					HashAlg = GetRequiredString(certificateObject, "hashAlg"),
+				};
+			}
+
+			apps[i] = new CxfAndroidAppId
+			{
+				BundleId = GetRequiredString(app, "bundleId"),
+				Certificate = certificate,
+				Name = GetString(app, "name"),
+			};
+		}
+		return apps;
 	}
 
 	private static string[] GetStringArray(Dictionary<string, object> value, string name, string description)
@@ -499,6 +532,12 @@ internal static class CxfImportReader
 		entry.Strings.Set(PwDefs.NotesField, new ProtectedString(false, item.Subtitle ?? string.Empty));
 		entry.Strings.Set(PwDefs.UrlField, new ProtectedString(false,
 			item.Scope?.Urls != null && item.Scope.Urls.Length > 0 ? item.Scope.Urls[0] : string.Empty));
+		if (item.Scope?.AndroidApps != null)
+		{
+			for (int i = 0; i < item.Scope.AndroidApps.Length; i++)
+				entry.Strings.Set(FieldAndroidApp + (i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture),
+					new ProtectedString(false, item.Scope.AndroidApps[i].BundleId));
+		}
 		entry.Strings.Set(PwDefs.UserNameField, new ProtectedString(false, string.Empty));
 		entry.Strings.Set(PwDefs.PasswordField, ProtectedString.EmptyEx);
 		foreach (string tag in item.Tags)

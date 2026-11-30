@@ -48,6 +48,8 @@ public class CxfImportReaderTests
 			Assert.Equal("example.com", entry.Strings.ReadSafe("KPEX_PASSKEY_RELYING_PARTY"));
 			Assert.Equal("passkey-user", entry.Strings.ReadSafe("KPEX_PASSKEY_USERNAME"));
 			Assert.Equal("dXNlci1oYW5kbGU", entry.Strings.ReadSafe("KPEX_PASSKEY_USER_HANDLE"));
+			Assert.Equal("com.example.one", entry.Strings.ReadSafe(FieldAndroidApp + "1"));
+			Assert.Equal("com.example.two", entry.Strings.ReadSafe(FieldAndroidApp + "2"));
 			Assert.Empty(entry.Tags);
 			Assert.True(entry.Strings.GetSafe("KPEX_PASSKEY_CREDENTIAL_ID").IsProtected);
 			Assert.True(entry.Strings.GetSafe("KPEX_PASSKEY_PRIVATE_KEY_PEM").IsProtected);
@@ -246,6 +248,50 @@ public class CxfImportReaderTests
 		Assert.Single(logger.Warnings);
 		Assert.Contains("multiple scope URLs", logger.Warnings[0]);
 		Assert.Contains("first URL", logger.Warnings[0]);
+	}
+
+	[Fact]
+	public void Import_AcceptsAndroidAppCertificateStructure()
+	{
+		string document = (Prefix + Passkey + Suffix).Replace(
+			"\"title\":\"Example passkey\",",
+			"\"title\":\"Example passkey\",\"scope\":{\"urls\":[],\"androidApps\":[{\"bundleId\":\"com.example.app\",\"certificate\":{\"fingerprint\":\"YWJj\",\"hashAlg\":\"sha256\"},\"name\":\"Example app\"}]},");
+		var database = NewDatabase();
+		using (var input = JsonStream(document))
+			new CxfFileFormatProvider().Import(database, input, new TestStatusLogger());
+
+		Assert.Single(database.RootGroup.GetEntries(true));
+	}
+
+	[Theory]
+	[InlineData("\"certificate\":\"YWJj\"")]
+	[InlineData("\"certificate\":{\"fingerprint\":\"not base64url!\",\"hashAlg\":\"sha256\"}")]
+	[InlineData("\"certificate\":{\"fingerprint\":\"YWJj\"}")]
+	public void Import_RejectsInvalidAndroidAppCertificate(string certificate)
+	{
+		string document = (Prefix + Passkey + Suffix).Replace(
+			"\"title\":\"Example passkey\",",
+			"\"title\":\"Example passkey\",\"scope\":{\"urls\":[],\"androidApps\":[{\"bundleId\":\"com.example.app\"," + certificate + "}]},");
+		var database = NewDatabase();
+		using (var input = JsonStream(document))
+		{
+			Assert.Throws<InvalidDataException>(() => new CxfFileFormatProvider().Import(database, input, new TestStatusLogger()));
+			Assert.Empty(database.RootGroup.GetEntries(true));
+		}
+	}
+
+	[Fact]
+	public void Import_RejectsStringValuesInAndroidApps()
+	{
+		string document = (Prefix + Passkey + Suffix).Replace(
+			"\"title\":\"Example passkey\",",
+			"\"title\":\"Example passkey\",\"scope\":{\"urls\":[],\"androidApps\":[\"com.example.app\"]},");
+		var database = NewDatabase();
+		using (var input = JsonStream(document))
+		{
+			Assert.Throws<InvalidDataException>(() => new CxfFileFormatProvider().Import(database, input, new TestStatusLogger()));
+			Assert.Empty(database.RootGroup.GetEntries(true));
+		}
 	}
 
 	[Fact]

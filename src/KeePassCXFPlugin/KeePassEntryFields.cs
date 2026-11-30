@@ -18,4 +18,7 @@ internal static class KeePassEntryFields
 	internal const string FieldTotpAlgorithm = "TimeOtp-Algorithm";
 	internal const string FieldTotpUsername = "TimeOtp-Username";
 	internal const string FieldTotpIssuer = "TimeOtp-Issuer";
+	internal const string FieldAndroidApp = "AndroidApp";
+	internal const string FieldAndroidAppCertificate = "AndroidAppCertificate";
+	internal const string FieldAndroidAppName = "AndroidAppName";
 }
