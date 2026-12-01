@@ -29,6 +29,7 @@
 		<PackageReference Include="KeePass" Version="2.58.0">
 			<IncludeAssets>compile</IncludeAssets>
 			<ExcludeAssets>runtime;build;native;contentfiles;analyzers;buildtransitive</ExcludeAssets>
+			<Publish>false</Publish>
 		</PackageReference>
 	</ItemGroup>
 
