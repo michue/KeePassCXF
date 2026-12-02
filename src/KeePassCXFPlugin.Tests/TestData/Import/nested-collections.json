@@ -1,0 +1,47 @@
+{
+	"version": { "major": 1, "minor": 0 },
+	"exporterRpId": "exporter.example.com",
+	"exporterDisplayName": "Exporter",
+	"timestamp": 1705228800,
+	"accounts": [
+		{
+			"id": "YWNjb3VudA",
+			"username": "account-user",
+			"email": "user@example.com",
+			"collections": [
+				{
+					"id": "EBESExQVFhcYGRobHB0eHw",
+					"title": "Imported folder",
+					"subtitle": "Folder notes",
+					"items": [],
+					"subCollections": [
+						{
+							"id": "ICEiIyQlJicoKSorLC0uLw",
+							"title": "Nested folder",
+							"items": [ { "item": "AAECAwQFBgcICQoLDA0ODw" } ]
+						}
+					]
+				}
+			],
+			"items": [
+				{
+					"id": "AAECAwQFBgcICQoLDA0ODw",
+					"creationAt": 1705142400,
+					"modifiedAt": 1705228800,
+					"title": "Example passkey",
+					"credentials": [
+						{
+							"type": "passkey",
+							"credentialId": "Y3JlZGVudGlhbElk",
+							"rpId": "example.com",
+							"username": "passkey-user",
+							"userDisplayName": "Display Name",
+							"userHandle": "dXNlci1oYW5kbGU",
+							"key": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgARu_0sCt20EpgVxb4Puq3Ga5VVLpuTY75ngvZlyq3X6hRANCAASmdk1xLsK0oOlhxIPp0d1ZuS0sT9nf6BZtSelhqvLBW0fOL33l_bXgsr_STUHjCLn8l6gcRJwe7OQvbQubZ1dY"
+						}
+					]
+				}
+			]
+		}
+	]
+}
