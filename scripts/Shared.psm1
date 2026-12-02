@@ -93,7 +93,7 @@ function Invoke-GenerateLicenseNotices {
 
 	foreach ($proj in $projects) {
 		$projName  = [IO.Path]::GetFileNameWithoutExtension($proj)
-		$lines     = & nuget-license -i $proj --include-transitive --exclude-publish-false --override-package-information $PSScriptRoot\override-package-information.json
+		$lines     = & nuget-license -i $proj --include-transitive --exclude-publish-false
 		if ($LASTEXITCODE -ne 0) { throw "nuget-license failed (exit $LASTEXITCODE) for $(Split-Path $proj -Leaf)" }
 		$dataLines = @($lines | Where-Object { $_ })
 
@@ -105,7 +105,7 @@ function Invoke-GenerateLicenseNotices {
 		}
 		$result.Add('')
 
-		$jsonLines = & nuget-license -i $proj --include-transitive --exclude-publish-false --override-package-information $PSScriptRoot\override-package-information.json -o Json
+		$jsonLines = & nuget-license -i $proj --include-transitive --exclude-publish-false -o Json
 		if ($LASTEXITCODE -ne 0) { throw "nuget-license JSON pass failed for $(Split-Path $proj -Leaf)" }
 		($jsonLines | ConvertFrom-Json) | ForEach-Object {
 			$key = "$($_.PackageId)_$($_.PackageVersion)"

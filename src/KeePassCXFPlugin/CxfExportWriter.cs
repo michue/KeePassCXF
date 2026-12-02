@@ -13,7 +13,6 @@ using KeePassLib;
 using KeePassLib.Interfaces;
 using KeePassLib.Security;
 using KeePassLib.Utility;
-using SimpleBase;
 using static KeePassCXF.KeePassEntryFields;
 
 namespace KeePassCXF;
@@ -388,10 +387,10 @@ internal static class CxfExportWriter
 					secret = Encoding.UTF8.GetBytes(secretValue);
 					break;
 				case FieldTotpSecretHex:
-					secret = DecodeHex(secretValue);
+					secret = CxfEncoding.DecodeHex(secretValue);
 					break;
 				case FieldTotpSecretBase32:
-					secret = DecodeBase32(secretValue);
+					secret = CxfEncoding.DecodeBase32(secretValue);
 					break;
 				case FieldTotpSecretBase64:
 					secret = Convert.FromBase64String(secretValue);
@@ -421,7 +420,7 @@ internal static class CxfExportWriter
 			totp = new CxfTotp
 			{
 				Type = "totp",
-				Secret = EncodeBase32(secret),
+				Secret = CxfEncoding.EncodeBase32(secret),
 				Period = period,
 				Digits = digits,
 				Algorithm = cxfAlgorithm,
@@ -455,22 +454,6 @@ internal static class CxfExportWriter
 	private static bool IsTotpAlgorithm(string value, string shortName, string keepassName) =>
 		string.Equals(value, shortName, StringComparison.OrdinalIgnoreCase)
 		|| string.Equals(value, keepassName, StringComparison.OrdinalIgnoreCase);
-
-	private static byte[] DecodeHex(string value)
-	{
-		if (string.IsNullOrEmpty(value) || value.Length % 2 != 0)
-			throw new FormatException("The hexadecimal TOTP secret must contain pairs of digits.");
-		return Base16.Decode(value).ToArray();
-	}
-
-	private static byte[] DecodeBase32(string value)
-	{
-		if (string.IsNullOrEmpty(value))
-			throw new FormatException("The base32 TOTP secret is empty.");
-		return Base32.Rfc4648.Decode(value).ToArray();
-	}
-
-	private static string EncodeBase32(byte[] value) => Base32.Rfc4648.Encode(value, padding: false);
 
 	private static long? ToOptionalUnixTimeSeconds(DateTime value)
 	{

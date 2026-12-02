@@ -32,7 +32,7 @@ Keep the shared CXF wire contracts in `CxfData.cs` and KeePass mapping logic ali
 ## Security and robustness
 
 - Treat exported passkey private keys and BasicAuth passwords as secrets. Do not log, include in test output, or commit real credential material. Use synthetic test keys and credentials only.
-- Use `System.Formats.Asn1.AsnReader` with DER rules to validate imported PKCS#8 structure; retain strict Base64url validation. Use the existing protected KeePass string APIs for secrets and clear temporary decoded key buffers when finished.
+- Validate imported PKCS#8 structure using strict DER rules; retain strict Base64url validation. Use the existing protected KeePass string APIs for secrets and clear temporary decoded key buffers when finished.
 - Preserve explicit import/export errors and warnings via KeePass status logging. Avoid success-shaped fallbacks for malformed CXF data.
 - CXF optional properties should be omitted when empty; do not emit empty optional metadata just to simplify serialization.
 

@@ -34,8 +34,6 @@
 	</ItemGroup>
 
 	<ItemGroup>
-		<PackageReference Include="SimpleBase" Version="2.1.1" />
-		<PackageReference Include="System.Formats.Asn1" Version="6.0.1" />
 		<Reference Include="System.Web.Extensions" />
 	</ItemGroup>
 
