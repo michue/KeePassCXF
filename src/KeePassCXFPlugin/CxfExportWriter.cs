@@ -24,6 +24,8 @@ internal static class CxfExportWriter
 
 	internal static bool Export(PwExportInfo exportInfo, Stream output, IStatusLogger statusLogger)
 	{
+		statusLogger.StartLogging("Exporting to CXF...", true);
+
 		var database = exportInfo.ContextDatabase;
 		string databaseFileName = database == null ? null : Path.GetFileName(database.IOConnectionInfo.Path);
 		if (database == null || string.IsNullOrEmpty(databaseFileName))
@@ -80,6 +82,11 @@ internal static class CxfExportWriter
 			{
 				output.Write(buffer, 0, checked((int)json.Length));
 			}
+			catch (Exception ex)
+			{
+				statusLogger.SetText($"Failed to write CXF export: {ex}", LogStatusType.Error);
+				return false;
+			}
 			finally
 			{
 				Array.Clear(buffer, 0, buffer.Length);
@@ -87,6 +94,7 @@ internal static class CxfExportWriter
 		}
 
 		statusLogger.SetText($"Exported {items.Count} item(s).", LogStatusType.Info);
+		statusLogger.EndLogging();
 		return true;
 	}
 

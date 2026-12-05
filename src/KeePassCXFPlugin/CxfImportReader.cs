@@ -19,6 +19,8 @@ internal static class CxfImportReader
 {
 	internal static void Import(PwDatabase database, Stream input, IStatusLogger statusLogger)
 	{
+		statusLogger.StartLogging("Importing from CXF ...", true);
+
 		CxfHeader document;
 		try
 		{
@@ -26,42 +28,60 @@ internal static class CxfImportReader
 			using (var reader = new StreamReader(input, Encoding.UTF8, true, 4096, true))
 			{
 				var root = AsObject(serializer.DeserializeObject(reader.ReadToEnd()), "CXF document");
-				document = ParseDocument(root);
+				document = ParseDocument(root, statusLogger);
 			}
 			ValidateHeader(document);
 		}
 		catch (SerializationException ex)
 		{
-			throw ReportInvalidDocument(statusLogger, ex);
+			ReportInvalidDocument(statusLogger, ex);
+			return;
 		}
 		catch (InvalidOperationException ex)
 		{
-			throw ReportInvalidDocument(statusLogger, ex);
+			ReportInvalidDocument(statusLogger, ex);
+			return;
 		}
 		catch (ArgumentException ex)
 		{
-			throw ReportInvalidDocument(statusLogger, ex);
+			ReportInvalidDocument(statusLogger, ex);
+			return;
 		}
 
 		var importedEntries = new List<ImportedEntry>();
 		int credentialsRead = 0;
-		try
+		foreach (var account in document.Accounts)
 		{
-			foreach (var account in document.Accounts)
-			{
-				if (account?.Items == null) continue;
+			if (account?.Items == null) continue;
 
-				foreach (var item in account.Items)
+			foreach (var item in account.Items)
+			{
+				if (item == null) continue;
+				int importedEntryCount = importedEntries.Count;
+				int credentialsBeforeItem = credentialsRead;
+				try
 				{
-					if (item == null) continue;
-					var passkeys = (item.Credentials ?? Array.Empty<object>())
-						.OfType<CxfPasskey>().ToArray();
-					var basicAuths = (item.Credentials ?? Array.Empty<object>())
-						.OfType<CxfBasicAuth>().ToArray();
-					var totps = (item.Credentials ?? Array.Empty<object>())
-						.OfType<CxfTotp>().ToArray();
-					var customFields = (item.Credentials ?? Array.Empty<object>())
-						.OfType<CxfCustomFields>().ToArray();
+					var validCredentials = new List<CxfCredential>();
+					var itemCredentials = item.Credentials ?? Array.Empty<CxfCredential>();
+					for (int credentialIndex = 0; credentialIndex < itemCredentials.Length; credentialIndex++)
+					{
+						var credential = itemCredentials[credentialIndex];
+						try
+						{
+							ValidateCredentialForImport(credential);
+							validCredentials.Add(credential);
+						}
+						catch (Exception ex) when (ex is InvalidDataException || ex is FormatException
+							|| ex is ArgumentException)
+						{
+							SkipMalformedCredential(statusLogger, item.Title ?? item.Id ?? "(untitled)", credentialIndex + 1, ex);
+						}
+					}
+
+					var passkeys = validCredentials.OfType<CxfPasskey>().ToArray();
+					var basicAuths = validCredentials.OfType<CxfBasicAuth>().ToArray();
+					var totps = validCredentials.OfType<CxfTotp>().ToArray();
+					var customFields = validCredentials.OfType<CxfCustomFields>().ToArray();
 					if (passkeys.Length > 1)
 						statusLogger.SetText($"Item '{item.Title ?? string.Empty}' contains multiple passkey credentials; each will be imported as a separate entry.", LogStatusType.Warning);
 					if (basicAuths.Length > 1)
@@ -74,39 +94,43 @@ internal static class CxfImportReader
 						&& !customFields.Any(fields => fields.Fields.Length > 0)) continue;
 
 					var entry = CreateItemEntry(item, true);
+					int credentialsAdded = 0;
 					if (basicAuths.Length > 0)
 					{
 						if (!statusLogger.ContinueWork()) return;
 						AddBasicAuth(entry, basicAuths[0]);
-						credentialsRead++;
+						credentialsAdded++;
 					}
 					if (passkeys.Length > 0)
 					{
 						if (!statusLogger.ContinueWork()) return;
-						statusLogger.SetText($"Validating passkey '{item.Title ?? string.Empty}'...", LogStatusType.Info);
 						AddPasskey(entry, passkeys[0]);
-						credentialsRead++;
+						credentialsAdded++;
 					}
 					if (totps.Length > 0)
 					{
 						if (!statusLogger.ContinueWork()) return;
 						AddTotp(entry, totps[0]);
-						credentialsRead++;
+						credentialsAdded++;
 					}
 					foreach (var fields in customFields)
 					{
 						if (fields.Fields.Length == 0) continue;
 						if (!statusLogger.ContinueWork()) return;
 						AddCustomFields(entry, fields);
-						credentialsRead++;
+						credentialsAdded++;
 					}
-					importedEntries.Add(new ImportedEntry
+					if (credentialsAdded > 0)
 					{
-						Account = account,
-						ItemId = item.Id,
-						Entry = entry,
-						TargetGroup = database.RootGroup,
-					});
+						importedEntries.Add(new ImportedEntry
+						{
+							Account = account,
+							ItemId = item.Id,
+							Entry = entry,
+							TargetGroup = database.RootGroup,
+						});
+						credentialsRead += credentialsAdded;
+					}
 
 					for (int i = 1; i < basicAuths.Length; i++)
 					{
@@ -126,7 +150,6 @@ internal static class CxfImportReader
 					for (int i = 1; i < passkeys.Length; i++)
 					{
 						if (!statusLogger.ContinueWork()) return;
-						statusLogger.SetText($"Validating passkey '{item.Title ?? string.Empty}'...", LogStatusType.Info);
 						var additionalEntry = CreateItemEntry(item, false);
 						AddPasskey(additionalEntry, passkeys[i]);
 						importedEntries.Add(new ImportedEntry
@@ -154,23 +177,21 @@ internal static class CxfImportReader
 						credentialsRead++;
 					}
 				}
+				catch (Exception ex) when (ex is InvalidDataException || ex is FormatException
+					|| ex is ArgumentOutOfRangeException)
+				{
+					SkipMalformedItem(statusLogger, item.Title ?? item.Id ?? "(untitled)", ex);
+					importedEntries.RemoveRange(importedEntryCount, importedEntries.Count - importedEntryCount);
+					credentialsRead = credentialsBeforeItem;
+				}
 			}
-		}
-		catch (InvalidDataException ex)
-		{
-			throw ReportInvalidDocument(statusLogger, ex);
-		}
-		catch (FormatException ex)
-		{
-			throw ReportInvalidDocument(statusLogger, ex);
-		}
-		catch (ArgumentOutOfRangeException ex)
-		{
-			throw ReportInvalidDocument(statusLogger, ex);
 		}
 
 		if (!database.IsOpen)
-			throw new InvalidOperationException("Cannot import CXF entries into a closed KeePass database.");
+		{
+			statusLogger.SetText("Cannot import CXF entries into a closed KeePass database.", LogStatusType.Error);
+			return;
+		}
 
 		if (!statusLogger.ContinueWork()) return;
 
@@ -203,99 +224,24 @@ internal static class CxfImportReader
 			importedEntry.TargetGroup.AddEntry(importedEntry.Entry, true);
 		}
 		statusLogger.SetText($"Imported {credentialsRead} credential(s).", LogStatusType.Info);
+		statusLogger.EndLogging();
 	}
 
-	private static CxfHeader ParseDocument(Dictionary<string, object> root)
+	private static CxfHeader ParseDocument(Dictionary<string, object> root, IStatusLogger statusLogger)
 	{
 		var version = AsObject(GetValue(root, "version"), "version");
 		var accounts = AsArray(GetValue(root, "accounts"), "accounts");
 		var parsedAccounts = new List<CxfAccount>();
-		foreach (var value in accounts)
+		for (int accountIndex = 0; accountIndex < accounts.Length; accountIndex++)
 		{
-			var account = AsObject(value, "account");
-			var accountId = GetRequiredString(account, "id");
-			if (string.IsNullOrWhiteSpace(accountId))
-				throw new SerializationException("The CXF account ID must not be empty.");
-			string username = GetRequiredString(account, "username");
-			string email = GetRequiredString(account, "email");
-			var collectionValues = AsArray(GetValue(account, "collections"), "account collections");
-			var collections = new CxfCollection[collectionValues.Length];
-			for (int i = 0; i < collectionValues.Length; i++)
-				collections[i] = ParseCollection(collectionValues[i]);
-			var items = AsArray(GetValue(account, "items"), "account items");
-			var parsedItems = new List<CxfItem>();
-			foreach (var itemValue in items)
+			try
 			{
-				var item = AsObject(itemValue, "item");
-				var credentialValues = GetValue(item, "credentials");
-				var credentialArray = credentialValues == null ? Array.Empty<object>() : AsArray(credentialValues, "credentials");
-				var credentials = new List<CxfCredential>();
-				foreach (var credentialValue in credentialArray)
-				{
-					var credential = AsObject(credentialValue, "credential");
-					var type = GetString(credential, "type");
-					if (string.Equals(type, "basic-auth", StringComparison.Ordinal))
-					{
-						credentials.Add(new CxfBasicAuth
-						{
-							Type = type,
-							Username = ParseEditableField(GetValue(credential, "username"), "username", "string"),
-							Password = ParseEditableField(GetValue(credential, "password"), "password", "concealed-string"),
-						});
-						continue;
-					}
-
-					if (string.Equals(type, "passkey", StringComparison.Ordinal))
-					{
-						credentials.Add(new CxfPasskey
-						{
-							Type = type,
-							CredentialId = GetString(credential, "credentialId"),
-							RpId = GetString(credential, "rpId"),
-							Username = GetString(credential, "username"),
-							UserDisplayName = GetString(credential, "userDisplayName"),
-							UserHandle = GetString(credential, "userHandle"),
-							Key = GetString(credential, "key"),
-						});
-						continue;
-					}
-
-					if (string.Equals(type, "totp", StringComparison.Ordinal))
-					{
-						credentials.Add(ParseTotp(credential, type));
-						continue;
-					}
-
-					if (string.Equals(type, "custom-fields", StringComparison.Ordinal))
-					{
-						credentials.Add(ParseCustomFields(credential, type));
-						continue;
-					}
-
-					// Credential type not yet implemented; ignore it.
-				}
-
-				parsedItems.Add(new CxfItem
-				{
-					Id = GetString(item, "id"),
-					CreationAt = GetNullableInt64(item, "creationAt"),
-					ModifiedAt = GetNullableInt64(item, "modifiedAt"),
-					Title = GetString(item, "title"),
-					Subtitle = GetString(item, "subtitle"),
-					Scope = ParseCredentialScope(GetValue(item, "scope")),
-					Credentials = credentials.ToArray(),
-					Tags = GetStringArray(item, "tags", "item tags"),
-				});
+				parsedAccounts.Add(ParseAccount(accounts[accountIndex], accountIndex, statusLogger));
 			}
-
-			parsedAccounts.Add(new CxfAccount
+			catch (Exception ex) when (IsMalformedDataException(ex))
 			{
-				Id = accountId,
-				Username = username,
-				Email = email,
-				Collections = collections,
-				Items = parsedItems.ToArray(),
-			});
+				SkipMalformedAccount(statusLogger, accountIndex + 1, ex);
+			}
 		}
 
 		return new CxfHeader
@@ -310,6 +256,127 @@ internal static class CxfImportReader
 			Timestamp = GetInt64(root, "timestamp"),
 			Accounts = parsedAccounts.ToArray(),
 		};
+	}
+
+	private static CxfAccount ParseAccount(object value, int accountIndex, IStatusLogger statusLogger)
+	{
+		var account = AsObject(value, "account");
+		var accountId = GetRequiredString(account, "id");
+		if (string.IsNullOrWhiteSpace(accountId))
+			throw new SerializationException("The CXF account ID must not be empty.");
+		string username = GetRequiredString(account, "username");
+		string email = GetRequiredString(account, "email");
+		var collectionValues = AsArray(GetValue(account, "collections"), "account collections");
+		var collections = ParseCollections(collectionValues, statusLogger, $"account #{accountIndex + 1}");
+		var items = AsArray(GetValue(account, "items"), "account items");
+		var parsedItems = new List<CxfItem>();
+		for (int itemIndex = 0; itemIndex < items.Length; itemIndex++)
+		{
+			try
+			{
+				var item = AsObject(items[itemIndex], "item");
+				var credentialValues = GetValue(item, "credentials");
+				var credentialArray = credentialValues == null ? Array.Empty<object>() : AsArray(credentialValues, "credentials");
+				var credentials = new List<CxfCredential>();
+				string itemName = GetString(item, "title") ?? GetString(item, "id") ?? $"#{itemIndex + 1}";
+				for (int credentialIndex = 0; credentialIndex < credentialArray.Length; credentialIndex++)
+				{
+					try
+					{
+						var credential = ParseCredential(credentialArray[credentialIndex]);
+						if (credential != null) credentials.Add(credential);
+					}
+					catch (Exception ex) when (IsMalformedDataException(ex))
+					{
+						SkipMalformedCredential(statusLogger, itemName, credentialIndex + 1, ex);
+					}
+				}
+
+				parsedItems.Add(new CxfItem
+				{
+					Id = GetString(item, "id"),
+					CreationAt = GetNullableInt64(item, "creationAt"),
+					ModifiedAt = GetNullableInt64(item, "modifiedAt"),
+					Title = GetString(item, "title"),
+					Subtitle = GetString(item, "subtitle"),
+					Scope = ParseCredentialScope(GetValue(item, "scope")),
+					Credentials = credentials.ToArray(),
+					Tags = GetStringArray(item, "tags", "item tags"),
+				});
+			}
+			catch (Exception ex) when (IsMalformedDataException(ex))
+			{
+				SkipMalformedItem(statusLogger, $"#{itemIndex + 1}", ex);
+			}
+		}
+
+		return new CxfAccount
+		{
+			Id = accountId,
+			Username = username,
+			Email = email,
+			Collections = collections,
+			Items = parsedItems.ToArray(),
+		};
+	}
+
+	private static CxfCollection[] ParseCollections(object[] values, IStatusLogger statusLogger, string parentName)
+	{
+		var collections = new List<CxfCollection>();
+		for (int i = 0; i < values.Length; i++)
+		{
+			string collectionName = $"{parentName}/collection #{i + 1}";
+			try
+			{
+				collections.Add(ParseCollection(values[i], statusLogger, collectionName));
+			}
+			catch (Exception ex) when (IsMalformedDataException(ex))
+			{
+				SkipMalformedCollection(statusLogger, collectionName, ex);
+			}
+		}
+		return collections.ToArray();
+	}
+
+	private static bool IsMalformedDataException(Exception exception) =>
+		exception is SerializationException || exception is InvalidOperationException
+		|| exception is ArgumentException || exception is InvalidDataException || exception is FormatException;
+
+	private static CxfCredential ParseCredential(object value)
+	{
+		var credential = AsObject(value, "credential");
+		var type = GetString(credential, "type");
+		if (string.Equals(type, "basic-auth", StringComparison.Ordinal))
+		{
+			return new CxfBasicAuth
+			{
+				Type = type,
+				Username = ParseEditableField(GetValue(credential, "username"), "username", "string"),
+				Password = ParseEditableField(GetValue(credential, "password"), "password", "concealed-string"),
+			};
+		}
+
+		if (string.Equals(type, "passkey", StringComparison.Ordinal))
+		{
+			return new CxfPasskey
+			{
+				Type = type,
+				CredentialId = GetString(credential, "credentialId"),
+				RpId = GetString(credential, "rpId"),
+				Username = GetString(credential, "username"),
+				UserDisplayName = GetString(credential, "userDisplayName"),
+				UserHandle = GetString(credential, "userHandle"),
+				Key = GetString(credential, "key"),
+			};
+		}
+
+		if (string.Equals(type, "totp", StringComparison.Ordinal))
+			return ParseTotp(credential, type);
+
+		if (string.Equals(type, "custom-fields", StringComparison.Ordinal))
+			return ParseCustomFields(credential, type);
+
+		return null;
 	}
 
 	private static CxfCustomFields ParseCustomFields(Dictionary<string, object> credential, string type)
@@ -466,7 +533,7 @@ internal static class CxfImportReader
 		return strings;
 	}
 
-	private static CxfCollection ParseCollection(object value)
+	private static CxfCollection ParseCollection(object value, IStatusLogger statusLogger, string collectionName)
 	{
 		var collection = AsObject(value, "collection");
 		string id = GetRequiredString(collection, "id");
@@ -492,14 +559,16 @@ internal static class CxfImportReader
 		var subCollectionValues = subCollectionsValue == null
 			? Array.Empty<object>()
 			: AsArray(subCollectionsValue, "sub-collections");
-		var subCollections = new CxfCollection[subCollectionValues.Length];
-		for (int i = 0; i < subCollectionValues.Length; i++)
-			subCollections[i] = ParseCollection(subCollectionValues[i]);
+		var subCollections = ParseCollections(subCollectionValues, statusLogger, collectionName);
 
 		long? creationAt = GetNullableInt64(collection, "creationAt");
 		long? modifiedAt = GetNullableInt64(collection, "modifiedAt");
 		if (creationAt < 0 || modifiedAt < 0)
 			throw new SerializationException("The CXF collection timestamps must not be negative.");
+		long maxUnixTime = DateTimeOffset.MaxValue.ToUnixTimeSeconds();
+		if ((creationAt.HasValue && creationAt.Value > maxUnixTime)
+			|| (modifiedAt.HasValue && modifiedAt.Value > maxUnixTime))
+			throw new SerializationException("The CXF collection timestamp is outside the supported date range.");
 		return new CxfCollection
 		{
 			Id = id,
@@ -614,6 +683,56 @@ internal static class CxfImportReader
 		return entry;
 	}
 
+	private static void ValidateCredentialForImport(CxfCredential credential)
+	{
+		if (credential is CxfTotp totp)
+		{
+			byte[] secret = null;
+			try
+			{
+				secret = CxfEncoding.DecodeBase32(totp.Secret);
+				if (secret.Length == 0)
+					throw new InvalidDataException("A CXF TOTP secret is empty.");
+				totp.Secret = CxfEncoding.EncodeBase32(secret);
+			}
+			catch (FormatException ex)
+			{
+				throw new InvalidDataException("A CXF TOTP secret is not valid RFC 4648 base32.", ex);
+			}
+			catch (ArgumentException ex)
+			{
+				throw new InvalidDataException("A CXF TOTP secret is not valid RFC 4648 base32.", ex);
+			}
+			finally
+			{
+				if (secret != null) MemUtil.ZeroByteArray(secret);
+			}
+		}
+		else if (credential is CxfPasskey passkey)
+		{
+			if (string.IsNullOrWhiteSpace(passkey.CredentialId))
+				throw new InvalidDataException("A CXF passkey has no credential ID.");
+			if (string.IsNullOrWhiteSpace(passkey.RpId))
+				throw new InvalidDataException("A CXF passkey has no relying party ID.");
+			if (passkey.Username == null || passkey.UserDisplayName == null
+				|| passkey.UserHandle == null || string.IsNullOrEmpty(passkey.Key))
+				throw new InvalidDataException("A CXF passkey is missing required fields.");
+
+			ValidateBase64Url(passkey.CredentialId, "credential ID");
+			ValidateBase64Url(passkey.UserHandle, "user handle");
+			byte[] privateKey = DecodeBase64Url(passkey.Key, "private key");
+			try
+			{
+				ValidatePkcs8PrivateKey(privateKey);
+				passkey.Key = EncodePkcs8Pem(privateKey);
+			}
+			finally
+			{
+				MemUtil.ZeroByteArray(privateKey);
+			}
+		}
+	}
+
 	private static void AddBasicAuth(PwEntry entry, CxfBasicAuth basicAuth)
 	{
 		entry.Strings.Set(PwDefs.UserNameField, new ProtectedString(false,
@@ -643,29 +762,7 @@ internal static class CxfImportReader
 
 	private static void AddTotp(PwEntry entry, CxfTotp credential)
 	{
-		byte[] secret = null;
-		string encodedSecret;
-		try
-		{
-			secret = CxfEncoding.DecodeBase32(credential.Secret);
-			if (secret.Length == 0)
-				throw new FormatException("The decoded TOTP secret is empty.");
-			encodedSecret = CxfEncoding.EncodeBase32(secret);
-		}
-		catch (FormatException)
-		{
-			throw new InvalidDataException("A CXF TOTP secret is not valid RFC 4648 base32.");
-		}
-		catch (ArgumentException)
-		{
-			throw new InvalidDataException("A CXF TOTP secret is not valid RFC 4648 base32.");
-		}
-		finally
-		{
-			if (secret != null) MemUtil.ZeroByteArray(secret);
-		}
-
-		entry.Strings.Set(FieldTotpSecretBase32, new ProtectedString(true, encodedSecret));
+		entry.Strings.Set(FieldTotpSecretBase32, new ProtectedString(true, credential.Secret));
 		entry.Strings.Set(FieldTotpLength, new ProtectedString(false,
 			credential.Digits.ToString(System.Globalization.CultureInfo.InvariantCulture)));
 		entry.Strings.Set(FieldTotpPeriod, new ProtectedString(false,
@@ -677,31 +774,12 @@ internal static class CxfImportReader
 
 	private static void AddPasskey(PwEntry entry, CxfPasskey credential)
 	{
-		if (string.IsNullOrWhiteSpace(credential.CredentialId))
-			throw new InvalidDataException("A CXF passkey has no credential ID.");
-		if (string.IsNullOrWhiteSpace(credential.RpId))
-			throw new InvalidDataException("A CXF passkey has no relying party ID.");
-		if (credential.Username == null || credential.UserDisplayName == null
-			|| credential.UserHandle == null || string.IsNullOrEmpty(credential.Key))
-			throw new InvalidDataException("A CXF passkey is missing required fields.");
-
-		ValidateBase64Url(credential.CredentialId, "credential ID");
-		ValidateBase64Url(credential.UserHandle, "user handle");
-		byte[] privateKey = DecodeBase64Url(credential.Key, "private key");
-		try
-		{
-			ValidatePkcs8PrivateKey(privateKey);
-			entry.Strings.Set(FieldPasskeyCredentialId, new ProtectedString(true, credential.CredentialId));
-			entry.Strings.Set(FieldPasskeyPrivateKey, new ProtectedString(true, EncodePkcs8Pem(privateKey)));
-			entry.Strings.Set(FieldPasskeyRelyingParty, new ProtectedString(false, credential.RpId));
-			entry.Strings.Set(FieldPasskeyUserHandle, new ProtectedString(true, credential.UserHandle));
-			entry.Strings.Set(FieldPasskeyUsername, new ProtectedString(false, credential.Username));
-			entry.IconId = PwIcon.MultiKeys;
-		}
-		finally
-		{
-			MemUtil.ZeroByteArray(privateKey);
-		}
+		entry.Strings.Set(FieldPasskeyCredentialId, new ProtectedString(true, credential.CredentialId));
+		entry.Strings.Set(FieldPasskeyPrivateKey, new ProtectedString(true, credential.Key));
+		entry.Strings.Set(FieldPasskeyRelyingParty, new ProtectedString(false, credential.RpId));
+		entry.Strings.Set(FieldPasskeyUserHandle, new ProtectedString(true, credential.UserHandle));
+		entry.Strings.Set(FieldPasskeyUsername, new ProtectedString(false, credential.Username));
+		entry.IconId = PwIcon.MultiKeys;
 	}
 
 	private static bool TryGetItemUuid(string value, out PwUuid uuid)
@@ -976,10 +1054,29 @@ internal static class CxfImportReader
 		internal PwGroup Group { get; set; }
 	}
 
-	private static InvalidDataException ReportInvalidDocument(IStatusLogger statusLogger, Exception exception)
+	private static void ReportInvalidDocument(IStatusLogger statusLogger, Exception exception)
 	{
-		const string message = "The CXF file is malformed or contains an unsupported passkey.";
-		statusLogger.SetText(message, LogStatusType.Error);
-		return new InvalidDataException(message, exception);
+		const string message = "The CXF file is malformed or contains unsupported data.";
+		statusLogger.SetText($"{message}: {exception}", LogStatusType.Error);
+	}
+
+	private static void SkipMalformedAccount(IStatusLogger statusLogger, int accountIndex, Exception exception)
+	{
+		statusLogger.SetText($"Skipping malformed CXF account #{accountIndex}: {exception}", LogStatusType.Warning);
+	}
+
+	private static void SkipMalformedCollection(IStatusLogger statusLogger, string collectionName, Exception exception)
+	{
+		statusLogger.SetText($"Skipping malformed CXF collection '{collectionName}': {exception}", LogStatusType.Warning);
+	}
+
+	private static void SkipMalformedItem(IStatusLogger statusLogger, string itemName, Exception exception)
+	{
+		statusLogger.SetText($"Skipping malformed CXF item '{itemName}': {exception}", LogStatusType.Warning);
+	}
+
+	private static void SkipMalformedCredential(IStatusLogger statusLogger, string itemName, int credentialIndex, Exception exception)
+	{
+		statusLogger.SetText($"Skipping malformed credential #{credentialIndex} in CXF item '{itemName}': {exception}", LogStatusType.Warning);
 	}
 }

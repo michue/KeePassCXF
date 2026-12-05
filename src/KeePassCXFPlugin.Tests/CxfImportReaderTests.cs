@@ -128,9 +128,11 @@ public class CxfImportReaderTests
 	{
 		string invalidTotp = Totp.Replace("MZXW6", secret);
 		var database = NewDatabase();
+		var logger = new TestStatusLogger();
 		using (var input = JsonStream(Prefix + invalidTotp + Suffix))
-			Assert.Throws<InvalidDataException>(() => new CxfFileFormatProvider().Import(database, input, new TestStatusLogger()));
+			new CxfFileFormatProvider().Import(database, input, logger);
 		Assert.Empty(database.RootGroup.GetEntries(true));
+		AssertSingleMalformedItemWarning(logger);
 	}
 
 	[Fact]
@@ -138,9 +140,11 @@ public class CxfImportReaderTests
 	{
 		string invalidTotp = Totp.Replace("sha1", "sha384");
 		var database = NewDatabase();
+		var logger = new TestStatusLogger();
 		using (var input = JsonStream(Prefix + invalidTotp + Suffix))
-			Assert.Throws<InvalidDataException>(() => new CxfFileFormatProvider().Import(database, input, new TestStatusLogger()));
+			new CxfFileFormatProvider().Import(database, input, logger);
 		Assert.Empty(database.RootGroup.GetEntries(true));
+		AssertSingleMalformedItemWarning(logger);
 	}
 
 	[Fact]
@@ -148,8 +152,28 @@ public class CxfImportReaderTests
 	{
 		string invalidId = Prefix + BasicAuth.Replace("dXNlcm5hbWU", "not-base64!") + Suffix;
 		var database = NewDatabase();
+		var logger = new TestStatusLogger();
 		using (var input = JsonStream(invalidId))
-			Assert.Throws<InvalidDataException>(() => new CxfFileFormatProvider().Import(database, input, new TestStatusLogger()));
+			new CxfFileFormatProvider().Import(database, input, logger);
+		Assert.Empty(database.RootGroup.GetEntries(true));
+		AssertSingleMalformedItemWarning(logger);
+	}
+
+	[Fact]
+	public void Import_SkipsMalformedCredentialAndImportsValidCredentialOnSameItem()
+	{
+		string credentials = BasicAuth.Replace("dXNlcm5hbWU", "not-base64!") + "," + BasicAuth;
+		var database = NewDatabase();
+		var logger = new TestStatusLogger();
+		using (var input = JsonStream(Prefix + credentials + Suffix))
+			new CxfFileFormatProvider().Import(database, input, logger);
+
+		var entries = database.RootGroup.GetEntries(true);
+		Assert.Single(entries);
+		Assert.Equal("login-user", entries.GetAt(0).Strings.ReadSafe(PwDefs.UserNameField));
+		Assert.Single(logger.Warnings);
+		Assert.Contains("Skipping malformed credential #1", logger.Warnings[0]);
+		Assert.Contains("Example passkey", logger.Warnings[0]);
 	}
 
 	[Fact]
@@ -296,11 +320,11 @@ public class CxfImportReaderTests
 			"\"title\":\"Example passkey\",",
 			"\"title\":\"Example passkey\",\"scope\":{\"urls\":[],\"androidApps\":[{\"bundleId\":\"com.example.app\"," + certificate + "}]},");
 		var database = NewDatabase();
+		var logger = new TestStatusLogger();
 		using (var input = JsonStream(document))
-		{
-			Assert.Throws<InvalidDataException>(() => new CxfFileFormatProvider().Import(database, input, new TestStatusLogger()));
-			Assert.Empty(database.RootGroup.GetEntries(true));
-		}
+			new CxfFileFormatProvider().Import(database, input, logger);
+		Assert.Empty(database.RootGroup.GetEntries(true));
+		AssertSingleMalformedItemWarning(logger);
 	}
 
 	[Fact]
@@ -310,11 +334,11 @@ public class CxfImportReaderTests
 			"\"title\":\"Example passkey\",",
 			"\"title\":\"Example passkey\",\"scope\":{\"urls\":[],\"androidApps\":[\"com.example.app\"]},");
 		var database = NewDatabase();
+		var logger = new TestStatusLogger();
 		using (var input = JsonStream(document))
-		{
-			Assert.Throws<InvalidDataException>(() => new CxfFileFormatProvider().Import(database, input, new TestStatusLogger()));
-			Assert.Empty(database.RootGroup.GetEntries(true));
-		}
+			new CxfFileFormatProvider().Import(database, input, logger);
+		Assert.Empty(database.RootGroup.GetEntries(true));
+		AssertSingleMalformedItemWarning(logger);
 	}
 
 	[Fact]
@@ -358,6 +382,56 @@ public class CxfImportReaderTests
 	}
 
 	[Fact]
+	public void Import_SkipsMalformedAccountAndImportsNextAccount()
+	{
+		string validAccount = "{\"id\":\"YWNjb3VudDI\",\"username\":\"account-user\",\"email\":\"user@example.com\",\"collections\":[],\"items\":[{\"id\":\"" + ItemId + "\",\"title\":\"Valid item\",\"credentials\":[" + BasicAuth + "]}]}";
+		string malformedAccount = "{\"id\":\"broken\",\"email\":\"user@example.com\",\"collections\":[],\"items\":[]}";
+		string document = "{\"version\":{\"major\":1,\"minor\":0},\"exporterRpId\":\"exporter.example.com\",\"exporterDisplayName\":\"Exporter\",\"timestamp\":1705228800,\"accounts\":[" + malformedAccount + "," + validAccount + "]}";
+		var database = NewDatabase();
+		var logger = new TestStatusLogger();
+		using (var input = JsonStream(document))
+			new CxfFileFormatProvider().Import(database, input, logger);
+
+		var entries = database.RootGroup.GetEntries(true);
+		Assert.Single(entries);
+		Assert.Equal("Valid item", entries.GetAt(0).Strings.ReadSafe(PwDefs.TitleField));
+		Assert.Single(logger.Warnings);
+		Assert.Contains("Skipping malformed CXF account #1", logger.Warnings[0]);
+	}
+
+	[Fact]
+	public void Import_SkipsMalformedCollectionAndImportsValidSibling()
+	{
+		var database = NewDatabase();
+		var logger = new TestStatusLogger();
+		string malformedCollection = "{\"id\":\"bad-collection\",\"title\":\"Broken folder\",\"items\":[{\"item\":\"\"}]}";
+		string validCollection = "{\"id\":\"" + CollectionId + "\",\"title\":\"Valid folder\",\"items\":[{\"item\":\"" + ItemId + "\"}]}";
+		using (var input = JsonStream(DocumentWithCollections(malformedCollection + "," + validCollection)))
+			new CxfFileFormatProvider().Import(database, input, logger);
+
+		var folder = database.RootGroup.Groups.GetAt(0);
+		Assert.Equal("Valid folder", folder.Name);
+		Assert.Single(folder.Entries);
+		Assert.Single(logger.Warnings);
+		Assert.Contains("Skipping malformed CXF account #1/collection #1", logger.Warnings[0]);
+	}
+
+	[Fact]
+	public void Import_RejectsOutOfRangeCollectionTimestampAndLogsError()
+	{
+		var database = NewDatabase();
+		var logger = new TestStatusLogger();
+		string collection = "{\"id\":\"" + CollectionId + "\",\"creationAt\":9223372036854775807,\"title\":\"Imported folder\",\"items\":[{\"item\":\"" + ItemId + "\"}]}";
+		using (var input = JsonStream(DocumentWithCollections(collection)))
+			new CxfFileFormatProvider().Import(database, input, logger);
+
+		Assert.Empty(database.RootGroup.Groups);
+		Assert.Single(database.RootGroup.GetEntries(true));
+		Assert.Single(logger.Warnings);
+		Assert.Contains("outside the supported date range", logger.Warnings[0]);
+	}
+
+	[Fact]
 	public void Import_ReusesExistingGroupWithoutChangingItAndLogsWarning()
 	{
 		var database = NewDatabase();
@@ -392,7 +466,7 @@ public class CxfImportReaderTests
 			account.Replace("\"collections\":[],", string.Empty),
 			account.Replace("\"collections\":[]", "\"collections\":null"),
 			account.Replace("\"collections\":[]", "\"collections\":{}"),
-			account.Replace("\"items\":[]", string.Empty),
+			account.Replace(",\"items\":[]", string.Empty),
 			account.Replace("\"items\":[]", "\"items\":null"),
 			account.Replace("\"items\":[]", "\"items\":{}"),
 		};
@@ -400,11 +474,13 @@ public class CxfImportReaderTests
 		foreach (string invalidAccount in invalidAccounts)
 		{
 			var database = NewDatabase();
+			var logger = new TestStatusLogger();
 			using (var input = JsonStream(AccountDocument(invalidAccount)))
-			{
-				Assert.Throws<InvalidDataException>(() => new CxfFileFormatProvider().Import(database, input, new TestStatusLogger()));
-				Assert.Equal((uint)0, database.RootGroup.GetEntries(true).UCount);
-			}
+				new CxfFileFormatProvider().Import(database, input, logger);
+			Assert.Equal((uint)0, database.RootGroup.GetEntries(true).UCount);
+			Assert.True(logger.Warnings.Count == 1,
+				$"Invalid account '{invalidAccount}' produced {logger.Warnings.Count} warnings and {logger.Errors.Count} errors.");
+			Assert.Contains("Skipping malformed CXF account", logger.Warnings[0]);
 		}
 	}
 
@@ -422,11 +498,11 @@ public class CxfImportReaderTests
 		foreach (string document in invalidDocuments)
 		{
 			var database = NewDatabase();
+			var logger = new TestStatusLogger();
 			using (var input = JsonStream(document))
-			{
-				Assert.Throws<InvalidDataException>(() => new CxfFileFormatProvider().Import(database, input, new TestStatusLogger()));
-				Assert.Equal((uint)0, database.RootGroup.GetEntries(true).UCount);
-			}
+				new CxfFileFormatProvider().Import(database, input, logger);
+			Assert.Equal((uint)0, database.RootGroup.GetEntries(true).UCount);
+			AssertSingleMalformedItemWarning(logger);
 		}
 	}
 
@@ -435,11 +511,30 @@ public class CxfImportReaderTests
 	{
 		string malformed = Prefix + Passkey.Replace(PrivateKey, "not-base64!") + Suffix;
 		var database = NewDatabase();
+		var logger = new TestStatusLogger();
 		using (var input = JsonStream(malformed))
-		{
-			Assert.Throws<InvalidDataException>(() => new CxfFileFormatProvider().Import(database, input, new TestStatusLogger()));
-			Assert.Equal((uint)0, database.RootGroup.GetEntries(true).UCount);
-		}
+			new CxfFileFormatProvider().Import(database, input, logger);
+		Assert.Equal((uint)0, database.RootGroup.GetEntries(true).UCount);
+		AssertSingleMalformedItemWarning(logger);
+	}
+
+	[Fact]
+	public void Import_SkipsMalformedItemAndContinuesWithNextItem()
+	{
+		string malformed = Prefix + BasicAuth.Replace("dXNlcm5hbWU", "not-base64!")
+			+ "]},{\"id\":\"AQIDBAUGBwgJCgsMDQ4PEA\",\"title\":\"Valid item\",\"credentials\":["
+			+ BasicAuth + Suffix;
+		var database = NewDatabase();
+		var logger = new TestStatusLogger();
+		using (var input = JsonStream(malformed))
+			new CxfFileFormatProvider().Import(database, input, logger);
+
+		var entries = database.RootGroup.GetEntries(true);
+		Assert.Single(entries);
+		Assert.Equal("Valid item", entries.GetAt(0).Strings.ReadSafe(PwDefs.TitleField));
+		Assert.Single(logger.Warnings);
+		Assert.Contains("Skipping malformed credential #1", logger.Warnings[0]);
+		Assert.Contains("Example passkey", logger.Warnings[0]);
 	}
 
 	[Theory]
@@ -450,11 +545,28 @@ public class CxfImportReaderTests
 	{
 		string malformed = Prefix + Passkey.Replace(PrivateKey, invalidKey) + Suffix;
 		var database = NewDatabase();
+		var logger = new TestStatusLogger();
 		using (var input = JsonStream(malformed))
-		{
-			Assert.Throws<InvalidDataException>(() => new CxfFileFormatProvider().Import(database, input, new TestStatusLogger()));
-			Assert.Equal((uint)0, database.RootGroup.GetEntries(true).UCount);
-		}
+			new CxfFileFormatProvider().Import(database, input, logger);
+		Assert.Equal((uint)0, database.RootGroup.GetEntries(true).UCount);
+		AssertSingleMalformedItemWarning(logger);
+	}
+
+	[Fact]
+	public void Import_SkipsInvalidCredentialOfSameTypeBeforeCreatingEntries()
+	{
+		string credentials = Passkey.Replace(PrivateKey, "MAA") + "," + Passkey.Replace(
+			"Y3JlZGVudGlhbElk", "AQIDBAUGBwgJCgsMDQ4PEA");
+		var database = NewDatabase();
+		var logger = new TestStatusLogger();
+		using (var input = JsonStream(Prefix + credentials + Suffix))
+			new CxfFileFormatProvider().Import(database, input, logger);
+
+		var entries = database.RootGroup.GetEntries(true);
+		Assert.Single(entries);
+		Assert.Equal("Example passkey", entries.GetAt(0).Strings.ReadSafe(PwDefs.TitleField));
+		Assert.Single(logger.Warnings);
+		Assert.Contains("Skipping malformed credential #1", logger.Warnings[0]);
 	}
 
 	[Fact]
@@ -462,11 +574,12 @@ public class CxfImportReaderTests
 	{
 		string unsupported = Prefix.Replace("\"major\":1", "\"major\":2") + Passkey + Suffix;
 		var database = NewDatabase();
+		var logger = new TestStatusLogger();
 		using (var input = JsonStream(unsupported))
-		{
-			Assert.Throws<InvalidDataException>(() => new CxfFileFormatProvider().Import(database, input, new TestStatusLogger()));
-			Assert.Equal((uint)0, database.RootGroup.GetEntries(true).UCount);
-		}
+			new CxfFileFormatProvider().Import(database, input, logger);
+		Assert.Equal((uint)0, database.RootGroup.GetEntries(true).UCount);
+		Assert.Single(logger.Errors);
+		Assert.Contains("The CXF file is malformed", logger.Errors[0]);
 	}
 
 	[Fact]
@@ -511,9 +624,16 @@ public class CxfImportReaderTests
 
 	private static MemoryStream JsonStream(string json) => new(Encoding.UTF8.GetBytes(json));
 
+	private static void AssertSingleMalformedItemWarning(TestStatusLogger logger)
+	{
+		Assert.Single(logger.Warnings);
+		Assert.Contains("Skipping malformed", logger.Warnings[0]);
+	}
+
 	private sealed class TestStatusLogger : IStatusLogger
 	{
 		internal List<string> Warnings { get; } = new List<string>();
+		internal List<string> Errors { get; } = new List<string>();
 
 		public void StartLogging(string strOperation, bool bWriteOperationToLog) { }
 		public void EndLogging() { }
@@ -521,6 +641,7 @@ public class CxfImportReaderTests
 		public bool SetText(string strText, LogStatusType lsType)
 		{
 			if (lsType == LogStatusType.Warning) Warnings.Add(strText);
+			if (lsType == LogStatusType.Error) Errors.Add(strText);
 			return true;
 		}
 		public bool ContinueWork() => true;
