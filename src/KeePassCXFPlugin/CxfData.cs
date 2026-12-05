@@ -91,6 +91,7 @@ internal sealed class CxfAndroidAppCertificateFingerprint
 [KnownType(typeof(CxfPasskey))]
 [KnownType(typeof(CxfTotp))]
 [KnownType(typeof(CxfCustomFields))]
+[KnownType(typeof(CxfNote))]
 internal abstract class CxfCredential
 {
 	[DataMember(Name = "type", Order = 0)] public string Type { get; set; }
@@ -131,6 +132,12 @@ internal sealed class CxfCustomFields : CxfCredential
 	[DataMember(Name = "id", Order = 1, EmitDefaultValue = false)] public string Id { get; set; }
 	[DataMember(Name = "label", Order = 2, EmitDefaultValue = false)] public string Label { get; set; }
 	[DataMember(Name = "fields", Order = 3)] public CxfEditableField[] Fields { get; set; }
+}
+
+[DataContract]
+internal sealed class CxfNote : CxfCredential
+{
+	[DataMember(Name = "content", Order = 1)] public CxfEditableField Content { get; set; }
 }
 
 [DataContract]

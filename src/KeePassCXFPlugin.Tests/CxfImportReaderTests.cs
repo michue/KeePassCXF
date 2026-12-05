@@ -281,7 +281,7 @@ public class CxfImportReaderTests
 	}
 
 	[Fact]
-	public void Import_MapsSubtitleAndFirstScopeUrlAndWarnsForMultipleUrls()
+	public void Import_IgnoresSubtitleAndMapsFirstScopeUrlAndWarnsForMultipleUrls()
 	{
 		var database = NewDatabase();
 		var logger = new TestStatusLogger();
@@ -292,12 +292,29 @@ public class CxfImportReaderTests
 			new CxfFileFormatProvider().Import(database, input, logger);
 
 		var entry = database.RootGroup.GetEntries(true).GetAt(0);
-		Assert.Equal("Imported notes", entry.Strings.ReadSafe(PwDefs.NotesField));
+		Assert.Equal(string.Empty, entry.Strings.ReadSafe(PwDefs.NotesField));
 		Assert.Equal("https://first.example/login", entry.Strings.ReadSafe(PwDefs.UrlField));
 		Assert.Equal(new[] { "security", "work" }, entry.Tags);
 		Assert.Single(logger.Warnings);
 		Assert.Contains("multiple scope URLs", logger.Warnings[0]);
 		Assert.Contains("first URL", logger.Warnings[0]);
+	}
+
+	[Fact]
+	public void Import_CombinesNoteCredentialsAndIgnoresSubtitle()
+	{
+		const string firstNote = "{\"type\":\"note\",\"content\":{\"fieldType\":\"string\",\"value\":\"First note\"}}";
+		const string secondNote = "{\"type\":\"note\",\"content\":{\"fieldType\":\"string\",\"value\":\"Second note\"}}";
+		string document = (Prefix + firstNote + "," + secondNote + Suffix).Replace(
+			"\"title\":\"Example passkey\",",
+			"\"title\":\"Example passkey\",\"subtitle\":\"Ignored subtitle\",");
+		var database = NewDatabase();
+		using (var input = JsonStream(document))
+			new CxfFileFormatProvider().Import(database, input, new TestStatusLogger());
+
+		var entry = database.RootGroup.GetEntries(true).GetAt(0);
+		Assert.Equal("First note" + Environment.NewLine + "---" + Environment.NewLine + "Second note",
+			entry.Strings.ReadSafe(PwDefs.NotesField));
 	}
 
 	[Fact]

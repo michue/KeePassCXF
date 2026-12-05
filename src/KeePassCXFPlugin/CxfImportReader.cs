@@ -81,6 +81,7 @@ internal static class CxfImportReader
 					var passkeys = validCredentials.OfType<CxfPasskey>().ToArray();
 					var basicAuths = validCredentials.OfType<CxfBasicAuth>().ToArray();
 					var totps = validCredentials.OfType<CxfTotp>().ToArray();
+					var notes = validCredentials.OfType<CxfNote>().ToArray();
 					var customFields = validCredentials.OfType<CxfCustomFields>().ToArray();
 					if (passkeys.Length > 1)
 						statusLogger.SetText($"Item '{item.Title ?? item.Id}' contains multiple passkey credentials; each will be imported as a separate entry.", LogStatusType.Warning);
@@ -90,7 +91,7 @@ internal static class CxfImportReader
 						statusLogger.SetText($"Item '{item.Title ?? item.Id}' contains multiple TOTP credentials; each will be imported as a separate entry.", LogStatusType.Warning);
 					if (item.Scope?.Urls != null && item.Scope.Urls.Length > 1)
 						statusLogger.SetText($"Item '{item.Title ?? item.Id}' specifies multiple scope URLs; only the first URL will be imported.", LogStatusType.Warning);
-					if (passkeys.Length == 0 && basicAuths.Length == 0 && totps.Length == 0
+					if (passkeys.Length == 0 && basicAuths.Length == 0 && totps.Length == 0 && notes.Length == 0
 						&& !customFields.Any(fields => fields.Fields.Length > 0)) continue;
 
 					int credentialsAdded = 0;
@@ -110,6 +111,12 @@ internal static class CxfImportReader
 					{
 						if (!statusLogger.ContinueWork()) return;
 						AddTotp(entry, totps[0]);
+						credentialsAdded++;
+					}
+					if (notes.Length > 0)
+					{
+						if (!statusLogger.ContinueWork()) return;
+						AddNotes(entry, notes);
 						credentialsAdded++;
 					}
 					foreach (var fields in customFields)
@@ -371,6 +378,13 @@ internal static class CxfImportReader
 
 		if (string.Equals(type, "custom-fields", StringComparison.Ordinal))
 			return ParseCustomFields(credential, type);
+
+		if (string.Equals(type, "note", StringComparison.Ordinal))
+			return new CxfNote
+			{
+				Type = type,
+				Content = ParseEditableField(GetValue(credential, "content"), "note content", "string"),
+			};
 
 		return null;
 	}
@@ -653,7 +667,7 @@ internal static class CxfImportReader
 		if (useItemUuid && TryGetItemUuid(item.Id, out var itemUuid))
 			entry.Uuid = itemUuid;
 		entry.Strings.Set(PwDefs.TitleField, new ProtectedString(false, item.Title));
-		entry.Strings.Set(PwDefs.NotesField, new ProtectedString(false, item.Subtitle ?? string.Empty));
+		entry.Strings.Set(PwDefs.NotesField, ProtectedString.Empty);
 		entry.Strings.Set(PwDefs.UrlField, new ProtectedString(false,
 			item.Scope?.Urls != null && item.Scope.Urls.Length > 0 ? item.Scope.Urls[0] : string.Empty));
 		if (item.Scope?.AndroidApps != null)
@@ -754,6 +768,13 @@ internal static class CxfImportReader
 			bool isProtected = string.Equals(field.FieldType, "concealed-string", StringComparison.Ordinal);
 			entry.Strings.Set(name, new ProtectedString(isProtected, field.Value));
 		}
+	}
+
+	private static void AddNotes(PwEntry entry, CxfNote[] notes)
+	{
+		string value = string.Join(Environment.NewLine + "---" + Environment.NewLine,
+			notes.Select(note => note.Content.Value));
+		entry.Strings.Set(PwDefs.NotesField, new ProtectedString(false, value));
 	}
 
 	private static void AddTotp(PwEntry entry, CxfTotp credential)

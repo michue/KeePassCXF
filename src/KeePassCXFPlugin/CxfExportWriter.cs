@@ -68,7 +68,7 @@ internal static class CxfExportWriter
 		var serializer = new DataContractJsonSerializer(typeof(CxfHeader), new DataContractJsonSerializerSettings
 		{
 			EmitTypeInformation = EmitTypeInformation.Never,
-			KnownTypes = new[] { typeof(CxfBasicAuth), typeof(CxfPasskey), typeof(CxfTotp), typeof(CxfCustomFields) },
+			KnownTypes = new[] { typeof(CxfBasicAuth), typeof(CxfPasskey), typeof(CxfTotp), typeof(CxfCustomFields), typeof(CxfNote) },
 		});
 		using (var json = new MemoryStream())
 		{
@@ -185,7 +185,8 @@ internal static class CxfExportWriter
 		|| entry.Strings.Exists(FieldTotpAlgorithm);
 
 	private static bool HasExportableCredentials(PwEntry entry) =>
-		HasPasskey(entry) || HasBasicAuth(entry) || HasTotpConfiguration(entry) || GetCustomFields(entry).Length > 0;
+		HasPasskey(entry) || HasBasicAuth(entry) || HasTotpConfiguration(entry)
+		|| !string.IsNullOrEmpty(entry.Strings.ReadSafe(PwDefs.NotesField)) || GetCustomFields(entry).Length > 0;
 
 	private static bool TryCreateItem(PwEntry entry, out CxfItem item, out string error)
 	{
@@ -230,6 +231,13 @@ internal static class CxfExportWriter
 				if (!TryCreateTotp(entry, out var totp, out error)) return false;
 				credentials.Add(totp);
 			}
+			string notes = entry.Strings.ReadSafe(PwDefs.NotesField);
+			if (!string.IsNullOrEmpty(notes))
+				credentials.Add(new CxfNote
+				{
+					Type = "note",
+					Content = new CxfEditableField { FieldType = "string", Value = notes },
+				});
 			var customFields = GetCustomFields(entry);
 			if (customFields.Length > 0)
 				credentials.Add(new CxfCustomFields { Type = "custom-fields", Fields = customFields });
@@ -267,9 +275,6 @@ internal static class CxfExportWriter
 				CreationAt = ToUnixTimeSeconds(entry.CreationTime),
 				ModifiedAt = ToUnixTimeSeconds(entry.LastModificationTime),
 				Title = entry.Strings.ReadSafe(PwDefs.TitleField),
-				Subtitle = string.IsNullOrEmpty(entry.Strings.ReadSafe(PwDefs.NotesField))
-					? null
-					: entry.Strings.ReadSafe(PwDefs.NotesField),
 				Scope = scope,
 				Credentials = credentials.ToArray(),
 				Tags = entry.Tags.Count == 0 ? null : entry.Tags.ToArray(),

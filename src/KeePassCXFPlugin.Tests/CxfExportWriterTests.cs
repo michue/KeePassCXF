@@ -139,6 +139,33 @@ public class CxfExportWriterTests
 	}
 
 	[Fact]
+	public void Export_ExportsNotesOnlyEntryAsNoteCredentialWithoutSubtitle()
+	{
+		var database = NewDatabase();
+		var entry = new PwEntry(true, true);
+		entry.Strings.Set(PwDefs.TitleField, new ProtectedString(false, "Notes only"));
+		entry.Strings.Set(PwDefs.NotesField, new ProtectedString(false, "Keep this note"));
+		database.RootGroup.AddEntry(entry, true);
+		using var output = new MemoryStream();
+
+		bool exported = CxfExportWriter.Export(new PwExportInfo(database.RootGroup, database), output, new TestStatusLogger());
+
+		Assert.True(exported);
+		var document = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(Encoding.UTF8.GetString(output.ToArray()));
+		var accounts = (IList)document["accounts"];
+		var account = (Dictionary<string, object>)accounts[0];
+		var items = (IList)account["items"];
+		var item = Assert.IsType<Dictionary<string, object>>(items[0]);
+		Assert.False(item.ContainsKey("subtitle"));
+		var credentials = (IList)item["credentials"];
+		var note = Assert.IsType<Dictionary<string, object>>(credentials[0]);
+		Assert.Equal("note", note["type"]);
+		var content = Assert.IsType<Dictionary<string, object>>(note["content"]);
+		Assert.Equal("string", content["fieldType"]);
+		Assert.Equal("Keep this note", content["value"]);
+	}
+
+	[Fact]
 	public void Export_MapsRemainingStringFieldsToCustomFieldsAndKeepsProtectionSemantics()
 	{
 		var database = NewDatabase();

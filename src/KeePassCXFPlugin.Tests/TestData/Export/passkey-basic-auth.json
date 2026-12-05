@@ -15,7 +15,6 @@
 					"creationAt": 1705142400,
 					"modifiedAt": 1705228800,
 					"title": "Example passkey",
-					"subtitle": "Passkey notes",
 					"scope": {
 						"urls": [ "https://example.com/login" ],
 						"androidApps": []
@@ -42,6 +41,13 @@
 							"userDisplayName": "",
 							"userHandle": "dXNlci1oYW5kbGU",
 							"key": "MAMCAQE"
+						},
+						{
+							"type": "note",
+							"content": {
+								"fieldType": "string",
+								"value": "Passkey notes"
+							}
 						}
 					],
 					"tags": [ "security", "work" ]
