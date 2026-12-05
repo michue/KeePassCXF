@@ -49,18 +49,18 @@ internal static class CxfImportReader
 		}
 
 		var importedEntries = new List<ImportedEntry>();
-		int credentialsRead = 0;
+		int itemsRead = 0;
 		foreach (var account in document.Accounts)
 		{
 			if (account?.Items == null) continue;
 
-			foreach (var item in account.Items)
+			for (int itemIndex = 0; itemIndex < account.Items.Length; itemIndex++)
 			{
+				var item = account.Items[itemIndex];
 				if (item == null) continue;
-				int importedEntryCount = importedEntries.Count;
-				int credentialsBeforeItem = credentialsRead;
 				try
 				{
+					var entry = CreateItemEntry(item, true);
 					var validCredentials = new List<CxfCredential>();
 					var itemCredentials = item.Credentials ?? Array.Empty<CxfCredential>();
 					for (int credentialIndex = 0; credentialIndex < itemCredentials.Length; credentialIndex++)
@@ -74,7 +74,7 @@ internal static class CxfImportReader
 						catch (Exception ex) when (ex is InvalidDataException || ex is FormatException
 							|| ex is ArgumentException)
 						{
-							SkipMalformedCredential(statusLogger, item.Title ?? item.Id ?? "(untitled)", credentialIndex + 1, ex);
+							SkipMalformedCredential(statusLogger, item.Title ?? item.Id, credentialIndex + 1, ex);
 						}
 					}
 
@@ -83,17 +83,16 @@ internal static class CxfImportReader
 					var totps = validCredentials.OfType<CxfTotp>().ToArray();
 					var customFields = validCredentials.OfType<CxfCustomFields>().ToArray();
 					if (passkeys.Length > 1)
-						statusLogger.SetText($"Item '{item.Title ?? string.Empty}' contains multiple passkey credentials; each will be imported as a separate entry.", LogStatusType.Warning);
+						statusLogger.SetText($"Item '{item.Title ?? item.Id}' contains multiple passkey credentials; each will be imported as a separate entry.", LogStatusType.Warning);
 					if (basicAuths.Length > 1)
-						statusLogger.SetText($"Item '{item.Title ?? string.Empty}' contains multiple basic-auth credentials; all will be imported.", LogStatusType.Warning);
+						statusLogger.SetText($"Item '{item.Title ?? item.Id}' contains multiple basic-auth credentials; all will be imported.", LogStatusType.Warning);
 					if (totps.Length > 1)
-						statusLogger.SetText($"Item '{item.Title ?? string.Empty}' contains multiple TOTP credentials; each will be imported as a separate entry.", LogStatusType.Warning);
+						statusLogger.SetText($"Item '{item.Title ?? item.Id}' contains multiple TOTP credentials; each will be imported as a separate entry.", LogStatusType.Warning);
 					if (item.Scope?.Urls != null && item.Scope.Urls.Length > 1)
-						statusLogger.SetText($"Item '{item.Title ?? string.Empty}' specifies multiple scope URLs; only the first URL will be imported.", LogStatusType.Warning);
+						statusLogger.SetText($"Item '{item.Title ?? item.Id}' specifies multiple scope URLs; only the first URL will be imported.", LogStatusType.Warning);
 					if (passkeys.Length == 0 && basicAuths.Length == 0 && totps.Length == 0
 						&& !customFields.Any(fields => fields.Fields.Length > 0)) continue;
 
-					var entry = CreateItemEntry(item, true);
 					int credentialsAdded = 0;
 					if (basicAuths.Length > 0)
 					{
@@ -129,7 +128,7 @@ internal static class CxfImportReader
 							Entry = entry,
 							TargetGroup = database.RootGroup,
 						});
-						credentialsRead += credentialsAdded;
+						itemsRead++;
 					}
 
 					for (int i = 1; i < basicAuths.Length; i++)
@@ -144,7 +143,6 @@ internal static class CxfImportReader
 							Entry = additionalEntry,
 							TargetGroup = database.RootGroup,
 						});
-						credentialsRead++;
 					}
 
 					for (int i = 1; i < passkeys.Length; i++)
@@ -159,7 +157,6 @@ internal static class CxfImportReader
 							Entry = additionalEntry,
 							TargetGroup = database.RootGroup,
 						});
-						credentialsRead++;
 					}
 
 					for (int i = 1; i < totps.Length; i++)
@@ -174,15 +171,12 @@ internal static class CxfImportReader
 							Entry = additionalEntry,
 							TargetGroup = database.RootGroup,
 						});
-						credentialsRead++;
 					}
 				}
 				catch (Exception ex) when (ex is InvalidDataException || ex is FormatException
 					|| ex is ArgumentOutOfRangeException)
 				{
-					SkipMalformedItem(statusLogger, item.Title ?? item.Id ?? "(untitled)", ex);
-					importedEntries.RemoveRange(importedEntryCount, importedEntries.Count - importedEntryCount);
-					credentialsRead = credentialsBeforeItem;
+					SkipMalformedItem(statusLogger, item.Title ?? item.Id ?? $"#{itemIndex + 1}", ex);
 				}
 			}
 		}
@@ -195,7 +189,9 @@ internal static class CxfImportReader
 
 		if (!statusLogger.ContinueWork()) return;
 
-		statusLogger.SetText($"Importing {credentialsRead} credential(s)...", LogStatusType.Info);
+		string itemLabel = itemsRead == 1 ? "item" : "items";
+		string accountLabel = document.Accounts.Length == 1 ? "account" : "accounts";
+		statusLogger.SetText($"Importing {itemsRead} {itemLabel} from {document.Accounts.Length} {accountLabel}...", LogStatusType.Info);
 		var existingGroups = GetGroupsByUuid(database.RootGroup);
 		var createdGroups = new List<GroupAddition>();
 		var warnedGroupIds = new HashSet<string>(StringComparer.Ordinal);
@@ -223,7 +219,7 @@ internal static class CxfImportReader
 			if (!statusLogger.ContinueWork()) return;
 			importedEntry.TargetGroup.AddEntry(importedEntry.Entry, true);
 		}
-		statusLogger.SetText($"Imported {credentialsRead} credential(s).", LogStatusType.Info);
+		statusLogger.SetText($"Imported {itemsRead} {itemLabel} from {document.Accounts.Length} {accountLabel}.", LogStatusType.Info);
 		statusLogger.EndLogging();
 	}
 

@@ -242,8 +242,9 @@ public class CxfImportReaderTests
 	public void Import_BasicAuthOnlyCreatesKeePassEntry()
 	{
 		var database = NewDatabase();
+		var logger = new TestStatusLogger();
 		using (var input = JsonStream(Prefix + BasicAuth + Suffix))
-			new CxfFileFormatProvider().Import(database, input, new TestStatusLogger());
+			new CxfFileFormatProvider().Import(database, input, logger);
 
 		var entries = database.RootGroup.GetEntries(true);
 		Assert.Equal((uint)1, entries.UCount);
@@ -252,6 +253,8 @@ public class CxfImportReaderTests
 		Assert.Equal("login-user", entry.Strings.ReadSafe(PwDefs.UserNameField));
 		Assert.Equal("login-password", entry.Strings.ReadSafe(PwDefs.PasswordField));
 		Assert.True(entry.Strings.GetSafe(PwDefs.PasswordField).IsProtected);
+		Assert.Contains("Importing 1 item from 1 account...", logger.Information);
+		Assert.Contains("Imported 1 item from 1 account.", logger.Information);
 	}
 
 	[Fact]
@@ -413,7 +416,7 @@ public class CxfImportReaderTests
 		Assert.Equal("Valid folder", folder.Name);
 		Assert.Single(folder.Entries);
 		Assert.Single(logger.Warnings);
-		Assert.Contains("Skipping malformed CXF account #1/collection #1", logger.Warnings[0]);
+		Assert.Contains("Skipping malformed CXF collection 'account #1/collection #1'", logger.Warnings[0]);
 	}
 
 	[Fact]
@@ -634,6 +637,7 @@ public class CxfImportReaderTests
 	{
 		internal List<string> Warnings { get; } = new List<string>();
 		internal List<string> Errors { get; } = new List<string>();
+		internal List<string> Information { get; } = new List<string>();
 
 		public void StartLogging(string strOperation, bool bWriteOperationToLog) { }
 		public void EndLogging() { }
@@ -642,6 +646,7 @@ public class CxfImportReaderTests
 		{
 			if (lsType == LogStatusType.Warning) Warnings.Add(strText);
 			if (lsType == LogStatusType.Error) Errors.Add(strText);
+			if (lsType == LogStatusType.Info) Information.Add(strText);
 			return true;
 		}
 		public bool ContinueWork() => true;
