@@ -6,7 +6,7 @@
 # - 2026-11-26: adjusted paths for this project
 # - 2026-11-26: removed build steps not applicable to this project
 
-name: CI · Build & Test
+name: CI · Build
 
 on:
   push:
@@ -33,27 +33,6 @@ jobs:
         uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
-
-      # Style and analyzer rules come from .editorconfig via EnforceCodeStyleInBuild.
-      # Only CI treats them as errors, so local builds stay warning-tolerant.
-      # Both configurations: some analyzers only fire outside #if DEBUG.
-      - name: Verify code style
-        shell: pwsh
-        run: |
-          $projects = @(
-            'src/KeePassCXFPlugin/KeePassCXFPlugin.csproj',
-            'src/KeePassCXFPlugin.Tests/KeePassCXFPlugin.Tests.csproj'
-          )
-          foreach ($cfg in @('Debug', 'Release')) {
-            foreach ($p in $projects) {
-              dotnet build $p -c $cfg --nologo -warnaserror
-              if ($LASTEXITCODE -ne 0) { throw "Code style check failed ($cfg): $p" }
-            }
-          }
-
-      - name: Run unit tests
-        shell: pwsh
-        run: dotnet test --project src/KeePassCXFPlugin.Tests/KeePassCXFPlugin.Tests.csproj -c Debug
 
       - name: Build (Debug, optimized)
         shell: pwsh

@@ -1,0 +1,69 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 Michael Hüpkes
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+name: CI · Test
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - v*
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: Test (KeePass ${{ matrix.keepass-version }})
+    runs-on: windows-2025-vs2026
+    strategy:
+      fail-fast: false
+      matrix:
+        keepass-version:
+          - 2.58.0.1
+          - 2.59.0
+          - 2.60.0
+          - 2.61.0
+          - 2.61.1
+          - 2.62.0
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Run unit tests
+        shell: pwsh
+        run: dotnet test --project src/KeePassCXFPlugin.Tests/KeePassCXFPlugin.Tests.csproj -c Debug -p:KeePassTestVersion=${{ matrix.keepass-version }}
+
+  verify-code-style:
+    name: Verify code style
+    runs-on: windows-2025-vs2026
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      # Style and analyzer rules come from .editorconfig via EnforceCodeStyleInBuild.
+      # Only CI treats them as errors, so local builds stay warning-tolerant.
+      # Both configurations: some analyzers only fire outside #if DEBUG.
+      - name: Verify code style
+        shell: pwsh
+        run: |
+          $projects = @(
+            'src/KeePassCXFPlugin/KeePassCXFPlugin.csproj',
+            'src/KeePassCXFPlugin.Tests/KeePassCXFPlugin.Tests.csproj'
+          )
+          foreach ($cfg in @('Debug', 'Release')) {
+            foreach ($p in $projects) {
+              dotnet build $p -c $cfg --nologo -warnaserror
+              if ($LASTEXITCODE -ne 0) { throw "Code style check failed ($cfg): $p" }
+            }
+          }

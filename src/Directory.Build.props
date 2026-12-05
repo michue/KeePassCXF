@@ -14,6 +14,11 @@
 		<Copyright>Copyright © 2026 Michael Hüpkes</Copyright>
 	</PropertyGroup>
 
+	<!-- KeePass version used for debugging and testing	-->
+	<PropertyGroup>
+		<KeePassDebugVersion Condition="'$(KeePassDebugVersion)' == ''">2.62.0</KeePassDebugVersion>
+	</PropertyGroup>
+
 	<!-- Debug builds get the '-dev' pre-release suffix; Release uses the empty VersionSuffix above
 			 (set a tag there before a release). Set in props (not targets) so it is applied before the
 			 SDK computes Version, and therefore reaches the assembly InformationalVersion. -->

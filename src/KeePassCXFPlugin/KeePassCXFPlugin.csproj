@@ -20,7 +20,6 @@
 
 	<PropertyGroup>
 		<KeePassDevDirectory>$(MSBuildThisFileDirectory)..\..\build\KeePass</KeePassDevDirectory>
-		<KeePassDebugVersion>2.62.0</KeePassDebugVersion>
 	</PropertyGroup>
 
 	<!-- Release uses the local strong-named build; Debug and CI use the NuGet compile reference. -->
@@ -56,7 +55,7 @@
 		<Copy SourceFiles="@(PluginOutputFiles)" DestinationFolder="$(KeePassDevDirectory)\plugins" SkipUnchangedFiles="true" />
 	</Target>
 
-	<!-- Local debugging: download KeePass 2.62 separately without adding it as a reference. -->
+	<!-- Local debugging: download KeePass separately without adding it as a reference. -->
 	<ItemGroup Condition="'$(GITHUB_ACTIONS)' != 'true' And !Exists('..\..\build\KeePass\KeePass.exe')">
 		<PackageDownload Include="KeePass" Version="[$(KeePassDebugVersion)]" />
 	</ItemGroup>

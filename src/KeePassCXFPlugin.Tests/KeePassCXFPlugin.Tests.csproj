@@ -11,6 +11,10 @@
 		<IsTestProject>true</IsTestProject>
 	</PropertyGroup>
 
+	<PropertyGroup>
+		<KeePassTestVersion Condition="'$(KeePassTestVersion)' == ''">$(KeePassDebugVersion)</KeePassTestVersion>
+	</PropertyGroup>
+
 	<ItemGroup>
 		<PackageReference Include="xunit.v3" Version="4.0.2" />
 	</ItemGroup>
@@ -24,15 +28,16 @@
 		<Reference Include="System.Web.Extensions" />
 	</ItemGroup>
 
-	<!-- The same KeePass the plugin compiles against, copied next to the tests since KeePassLib types run here. -->
-	<ItemGroup Condition="Exists('..\..\build\KeePass.exe')">
+	<!-- Release uses the local strong-named build; Debug and CI use the selected NuGet package. -->
+	<ItemGroup Condition="'$(Configuration)' == 'Release' And '$(GITHUB_ACTIONS)' != 'true'">
 		<Reference Include="KeePass">
 			<HintPath>..\..\build\KeePass.exe</HintPath>
 			<Private>True</Private>
 		</Reference>
 	</ItemGroup>
-	<ItemGroup Condition="!Exists('..\..\build\KeePass.exe')">
-		<PackageReference Include="KeePass" Version="2.58.0.1" />
+	<ItemGroup Condition="'$(Configuration)' != 'Release' Or '$(GITHUB_ACTIONS)' == 'true'">
+		<PackageReference Include="KeePass" Version="$(KeePassTestVersion)" />
+		<AssemblyMetadata Include="KeePassTestVersion" Value="$(KeePassTestVersion)" />
 	</ItemGroup>
 
 </Project>
