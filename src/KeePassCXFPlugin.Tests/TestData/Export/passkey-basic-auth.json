@@ -1,0 +1,75 @@
+{
+	"version": { "major": 1, "minor": 0 },
+	"exporterRpId": "keepass.info",
+	"exporterDisplayName": "KeePassCXF",
+	"timestamp": 0,
+	"accounts": [
+		{
+			"id": "__ACCOUNT_ID__",
+			"username": "cxf-import-test.kdbx",
+			"email": "",
+			"collections": [],
+			"items": [
+				{
+					"id": "__ITEM_ID__",
+					"creationAt": 1705142400,
+					"modifiedAt": 1705228800,
+					"title": "Example passkey",
+					"scope": {
+						"urls": [ "https://example.com/login" ],
+						"androidApps": []
+					},
+					"credentials": [
+						{
+							"type": "basic-auth",
+							"username": {
+								"fieldType": "string",
+								"value": "account-user",
+								"label": "__USERNAME_LABEL__"
+							},
+							"password": {
+								"fieldType": "concealed-string",
+								"value": "standard-password",
+								"label": "__PASSWORD_LABEL__"
+							}
+						},
+						{
+							"type": "passkey",
+							"credentialId": "Y3JlZGVudGlhbElk",
+							"rpId": "example.com",
+							"username": "passkey-user",
+							"userDisplayName": "",
+							"userHandle": "dXNlci1oYW5kbGU",
+							"key": "MAMCAQE"
+						},
+						{
+							"type": "note",
+							"content": {
+								"fieldType": "string",
+								"value": "Passkey notes"
+							}
+						}
+					],
+					"tags": [ "security", "work" ]
+				},
+				{
+					"id": "__SECOND_ITEM_ID__",
+					"creationAt": 1705142400,
+					"modifiedAt": 1705228800,
+					"title": "Second passkey",
+					"credentials": [
+						{
+							"type": "passkey",
+							"credentialId": "Y3JlZGVudGlhbElk",
+							"rpId": "example.com",
+							"username": "passkey-user",
+							"userDisplayName": "",
+							"userHandle": "dXNlci1oYW5kbGU",
+							"key": "MAMCAQE"
+						}
+					]
+				}
+			]
+		}
+	]
+}

@@ -2,66 +2,90 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
 using System.Text;
+using System.Xml;
 using KeePass.DataExchange;
 using KeePassLib;
 using KeePassLib.Interfaces;
 using KeePassLib.Security;
 using KeePassLib.Utility;
+using static KeePassCXF.KeePassEntryFields;
 
 namespace KeePassCXF;
 
 internal static class CxfExportWriter
 {
-	private const string FieldCredentialId = "KPEX_PASSKEY_CREDENTIAL_ID";
-	private const string FieldPrivateKey = "KPEX_PASSKEY_PRIVATE_KEY_PEM";
-	private const string FieldRelyingParty = "KPEX_PASSKEY_RELYING_PARTY";
-	private const string FieldUserHandle = "KPEX_PASSKEY_USER_HANDLE";
-	private const string FieldUsername = "KPEX_PASSKEY_USERNAME";
 	private const string ExporterRpId = "keepass.info";
 	private const string ExporterDisplayName = "KeePassCXF";
 
 	internal static bool Export(PwExportInfo exportInfo, Stream output, IStatusLogger statusLogger)
 	{
-		statusLogger.SetText("Collecting passkeys for CXF export...", LogStatusType.Info);
-		var accounts = new List<CxfAccount>();
-		var entries = exportInfo.DataGroup.GetEntries(true);
-		for (int i = 0; i < entries.UCount; i++)
+		statusLogger.StartLogging("Exporting to CXF...", true);
+
+		var database = exportInfo.ContextDatabase;
+		string databaseFileName = database == null ? null : Path.GetFileName(database.IOConnectionInfo.Path);
+		if (database == null || string.IsNullOrEmpty(databaseFileName))
 		{
-			if (!statusLogger.ContinueWork()) return false;
-
-			var entry = entries.GetAt((uint)i);
-			if (!HasPasskey(entry)) continue;
-
-			if (!TryCreateAccount(entry, out var account, out var error))
-			{
-				statusLogger.SetText(error, LogStatusType.Error);
-				return false;
-			}
-			accounts.Add(account);
+			statusLogger.SetText("The KeePass database context or file name is unavailable.", LogStatusType.Error);
+			return false;
 		}
 
+		statusLogger.SetText("Collecting items for CXF export...", LogStatusType.Info);
+		var items = new List<CxfItem>();
+		if (!CollectGroupItems(exportInfo.DataGroup, database, items, statusLogger, out var error))
+		{
+			if (error != null) statusLogger.SetText(error, LogStatusType.Error);
+			return false;
+		}
+		if (!TryCreateCollections(exportInfo.DataGroup, database, statusLogger, out var collections, out error))
+		{
+			if (error != null) statusLogger.SetText(error, LogStatusType.Error);
+			return false;
+		}
+
+		var account = new CxfAccount
+		{
+			Id = ToBase64Url(database.RootGroup.Uuid.UuidBytes),
+			Username = databaseFileName,
+			Email = string.Empty,
+			Collections = collections,
+			Items = items.ToArray(),
+		};
 		var payload = new CxfHeader
 		{
 			Version = new CxfVersion { Major = 1, Minor = 0 },
 			ExporterRpId = ExporterRpId,
 			ExporterDisplayName = ExporterDisplayName,
 			Timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
-			Accounts = accounts.ToArray(),
+			Accounts = new[] { account },
 		};
 
-		statusLogger.SetText($"Writing {accounts.Count} passkey(s) in CXF format...", LogStatusType.Info);
-		var serializer = new DataContractJsonSerializer(typeof(CxfHeader));
+		statusLogger.SetText($"Writing {items.Count} item(s) in CXF format...", LogStatusType.Info);
+		var serializer = new DataContractJsonSerializer(typeof(CxfHeader), new DataContractJsonSerializerSettings
+		{
+			EmitTypeInformation = EmitTypeInformation.Never,
+			KnownTypes = new[] { typeof(CxfBasicAuth), typeof(CxfPasskey), typeof(CxfTotp), typeof(CxfCustomFields), typeof(CxfNote) },
+		});
 		using (var json = new MemoryStream())
 		{
-			serializer.WriteObject(json, payload);
+			using (XmlDictionaryWriter writer = JsonReaderWriterFactory.CreateJsonWriter(json, Encoding.UTF8, false, true))
+			{
+				serializer.WriteObject(writer, payload);
+				writer.Flush();
+			}
 			var buffer = json.GetBuffer();
 			try
 			{
 				output.Write(buffer, 0, checked((int)json.Length));
+			}
+			catch (Exception ex)
+			{
+				statusLogger.SetText($"Failed to write CXF export: {ex}", LogStatusType.Error);
+				return false;
 			}
 			finally
 			{
@@ -69,64 +93,191 @@ internal static class CxfExportWriter
 			}
 		}
 
-		statusLogger.SetText($"Exported {accounts.Count} passkey(s).", LogStatusType.Info);
+		statusLogger.SetText($"Exported {items.Count} item(s).", LogStatusType.Info);
+		statusLogger.EndLogging();
 		return true;
 	}
 
-	private static bool HasPasskey(PwEntry entry) =>
-		entry.Strings.Exists(FieldCredentialId)
-		&& !string.IsNullOrEmpty(entry.Strings.ReadSafe(FieldCredentialId));
-
-	private static bool TryCreateAccount(PwEntry entry, out CxfAccount account, out string error)
+	private static bool CollectGroupItems(PwGroup group, PwDatabase database, List<CxfItem> items,
+		IStatusLogger statusLogger, out string error)
 	{
-		account = null;
 		error = null;
-		var credentialId = entry.Strings.ReadSafe(FieldCredentialId);
-		var relyingParty = entry.Strings.ReadSafe(FieldRelyingParty);
-		var privateKey = entry.Strings.GetSafe(FieldPrivateKey);
-		if (string.IsNullOrEmpty(relyingParty))
+		if (IsExcludedGroup(group, database)) return true;
+		for (uint i = 0; i < group.Entries.UCount; i++)
 		{
-			error = $"Passkey entry '{entry.Strings.ReadSafe(PwDefs.TitleField)}' has no relying party ID and was not exported.";
-			return false;
+			if (!statusLogger.ContinueWork()) return false;
+			var entry = group.Entries.GetAt(i);
+			if (!HasExportableCredentials(entry)) continue;
+			if (!TryCreateItem(entry, out var item, out error)) return false;
+			items.Add(item);
 		}
-		if (privateKey == null || privateKey.IsEmpty)
-		{
-			error = $"Passkey entry '{entry.Strings.ReadSafe(PwDefs.TitleField)}' has no private key and was not exported.";
-			return false;
-		}
+		for (uint i = 0; i < group.Groups.UCount; i++)
+			if (!CollectGroupItems(group.Groups.GetAt(i), database, items, statusLogger, out error)) return false;
+		return true;
+	}
 
+	private static bool TryCreateCollections(PwGroup parentGroup, PwDatabase database, IStatusLogger statusLogger,
+		out CxfCollection[] collections, out string error)
+	{
+		error = null;
+		var result = new List<CxfCollection>();
+		for (uint i = 0; i < parentGroup.Groups.UCount; i++)
+		{
+			var group = parentGroup.Groups.GetAt(i);
+			if (IsExcludedGroup(group, database)) continue;
+			if (!statusLogger.ContinueWork())
+			{
+				collections = Array.Empty<CxfCollection>();
+				return false;
+			}
+			var linkedItems = new List<CxfLinkedItem>();
+			for (uint entryIndex = 0; entryIndex < group.Entries.UCount; entryIndex++)
+			{
+				var entry = group.Entries.GetAt(entryIndex);
+				if (HasExportableCredentials(entry)) linkedItems.Add(new CxfLinkedItem { Item = ToBase64Url(entry.Uuid.UuidBytes) });
+			}
+
+			if (!TryCreateCollections(group, database, statusLogger, out var subCollections, out error))
+			{
+				collections = Array.Empty<CxfCollection>();
+				return false;
+			}
+			result.Add(new CxfCollection
+			{
+				Id = ToBase64Url(group.Uuid.UuidBytes),
+				CreationAt = ToOptionalUnixTimeSeconds(group.CreationTime),
+				ModifiedAt = ToOptionalUnixTimeSeconds(group.LastModificationTime),
+				Title = group.Name,
+				Subtitle = string.IsNullOrWhiteSpace(group.Notes) ? null : group.Notes,
+				Items = linkedItems.ToArray(),
+				SubCollections = subCollections.Length == 0 ? null : subCollections,
+			});
+		}
+		collections = result.ToArray();
+		return true;
+	}
+
+	private static bool IsExcludedGroup(PwGroup group, PwDatabase database)
+	{
+		var recycleBinUuid = database.RecycleBinUuid;
+		var entryTemplatesGroupUuid = database.EntryTemplatesGroup;
+		if ((!recycleBinUuid.IsZero && group.Uuid.Equals(recycleBinUuid))
+			|| (!entryTemplatesGroupUuid.IsZero && group.Uuid.Equals(entryTemplatesGroupUuid)))
+			return true;
+		return false;
+	}
+
+	private static bool HasPasskey(PwEntry entry) =>
+		entry.Strings.Exists(FieldPasskeyCredentialId)
+		&& !string.IsNullOrEmpty(entry.Strings.ReadSafe(FieldPasskeyCredentialId));
+
+	private static bool HasBasicAuth(PwEntry entry) =>
+		!string.IsNullOrEmpty(entry.Strings.ReadSafe(PwDefs.UserNameField))
+		|| !string.IsNullOrEmpty(entry.Strings.ReadSafe(PwDefs.PasswordField));
+
+	private static bool HasTotpConfiguration(PwEntry entry) =>
+		entry.Strings.Exists(FieldTotpSecret)
+		|| entry.Strings.Exists(FieldTotpSecretHex)
+		|| entry.Strings.Exists(FieldTotpSecretBase32)
+		|| entry.Strings.Exists(FieldTotpSecretBase64)
+		|| entry.Strings.Exists(FieldTotpLength)
+		|| entry.Strings.Exists(FieldTotpPeriod)
+		|| entry.Strings.Exists(FieldTotpAlgorithm);
+
+	private static bool HasExportableCredentials(PwEntry entry) =>
+		HasPasskey(entry) || HasBasicAuth(entry) || HasTotpConfiguration(entry)
+		|| !string.IsNullOrEmpty(entry.Strings.ReadSafe(PwDefs.NotesField)) || GetCustomFields(entry).Length > 0;
+
+	private static bool TryCreateItem(PwEntry entry, out CxfItem item, out string error)
+	{
+		item = null;
+		error = null;
+		var credentials = new List<CxfCredential>();
 		byte[] der = null;
 		try
 		{
-			der = DecodePkcs8PrivateKey(privateKey);
-			if (der.Length == 0)
-				throw new InvalidDataException("The PKCS#8 private key is empty.");
+			if (HasPasskey(entry))
+			{
+				var credentialId = entry.Strings.ReadSafe(FieldPasskeyCredentialId);
+				var relyingParty = entry.Strings.ReadSafe(FieldPasskeyRelyingParty);
+				var privateKey = entry.Strings.GetSafe(FieldPasskeyPrivateKey);
+				if (string.IsNullOrEmpty(relyingParty))
+				{
+					error = $"Passkey entry '{entry.Strings.ReadSafe(PwDefs.TitleField)}' has no relying party ID and was not exported.";
+					return false;
+				}
+				if (privateKey == null || privateKey.IsEmpty)
+				{
+					error = $"Passkey entry '{entry.Strings.ReadSafe(PwDefs.TitleField)}' has no private key and was not exported.";
+					return false;
+				}
 
-			var passkey = new CxfPasskey
+				der = DecodePkcs8PrivateKey(privateKey);
+				if (der.Length == 0)
+					throw new InvalidDataException("The PKCS#8 private key is empty.");
+				credentials.Add(new CxfPasskey
+				{
+					Type = "passkey",
+					CredentialId = credentialId,
+					RpId = relyingParty,
+					Username = entry.Strings.ReadSafe(FieldPasskeyUsername),
+					UserDisplayName = string.Empty,
+					UserHandle = entry.Strings.ReadSafe(FieldPasskeyUserHandle),
+					Key = ToBase64Url(der),
+				});
+			}
+			if (HasTotpConfiguration(entry))
 			{
-				Type = "passkey",
-				CredentialId = credentialId,
-				RpId = relyingParty,
-				Username = entry.Strings.ReadSafe(FieldUsername),
-				UserDisplayName = string.Empty,
-				UserHandle = entry.Strings.ReadSafe(FieldUserHandle),
-				Key = ToBase64Url(der),
+				if (!TryCreateTotp(entry, out var totp, out error)) return false;
+				credentials.Add(totp);
+			}
+			string notes = entry.Strings.ReadSafe(PwDefs.NotesField);
+			if (!string.IsNullOrEmpty(notes))
+				credentials.Add(new CxfNote
+				{
+					Type = "note",
+					Content = new CxfEditableField { FieldType = "string", Value = notes },
+				});
+			var customFields = GetCustomFields(entry);
+			if (customFields.Length > 0)
+				credentials.Add(new CxfCustomFields { Type = "custom-fields", Fields = customFields });
+			if (HasBasicAuth(entry))
+			{
+				string username = entry.Strings.ReadSafe(PwDefs.UserNameField);
+				string password = entry.Strings.ReadSafe(PwDefs.PasswordField);
+				credentials.Insert(0, new CxfBasicAuth
+				{
+					Type = "basic-auth",
+					Username = string.IsNullOrEmpty(username) ? null : new CxfEditableField
+					{
+						FieldType = "string",
+						Value = username,
+						Label = KeePass.Resources.KPRes.UserName,
+					},
+					Password = string.IsNullOrEmpty(password) ? null : new CxfEditableField
+					{
+						FieldType = "concealed-string",
+						Value = password,
+						Label = KeePass.Resources.KPRes.Password,
+					},
+				});
+			}
+			string url = entry.Strings.ReadSafe(PwDefs.UrlField);
+			var androidApps = GetAndroidApps(entry);
+			CxfCredentialScope scope = string.IsNullOrEmpty(url) && androidApps.Length == 0 ? null : new CxfCredentialScope
+			{
+				Urls = string.IsNullOrEmpty(url) ? Array.Empty<string>() : new[] { url },
+				AndroidApps = androidApps,
 			};
-			var item = new CxfItem
+			item = new CxfItem
 			{
-				Id = credentialId,
+				Id = ToBase64Url(entry.Uuid.UuidBytes),
 				CreationAt = ToUnixTimeSeconds(entry.CreationTime),
 				ModifiedAt = ToUnixTimeSeconds(entry.LastModificationTime),
 				Title = entry.Strings.ReadSafe(PwDefs.TitleField),
-				Credentials = new[] { passkey },
-			};
-			account = new CxfAccount
-			{
-				Id = ToBase64Url(entry.Uuid.UuidBytes),
-				Username = entry.Strings.ReadSafe(PwDefs.UserNameField),
-				Email = string.Empty,
-				Collections = Array.Empty<CxfCollection>(),
-				Items = new[] { item },
+				Scope = scope,
+				Credentials = credentials.ToArray(),
+				Tags = entry.Tags.Count == 0 ? null : entry.Tags.ToArray(),
 			};
 			return true;
 		}
@@ -144,6 +295,183 @@ internal static class CxfExportWriter
 		{
 			if (der != null) MemUtil.ZeroByteArray(der);
 		}
+	}
+
+	private static CxfEditableField[] GetCustomFields(PwEntry entry)
+	{
+		var fields = new List<CxfEditableField>();
+		foreach (var pair in entry.Strings)
+		{
+			if (string.IsNullOrEmpty(pair.Key) || IsMappedEntryField(pair.Key)) continue;
+			fields.Add(new CxfEditableField
+			{
+				FieldType = pair.Value.IsProtected ? "concealed-string" : "string",
+				Value = pair.Value.ReadString(),
+				Label = pair.Key,
+			});
+		}
+		return fields.ToArray();
+	}
+
+	private static bool IsMappedEntryField(string name)
+	{
+		if (string.Equals(name, PwDefs.TitleField, StringComparison.Ordinal)
+			|| string.Equals(name, PwDefs.UserNameField, StringComparison.Ordinal)
+			|| string.Equals(name, PwDefs.PasswordField, StringComparison.Ordinal)
+			|| string.Equals(name, PwDefs.UrlField, StringComparison.Ordinal)
+			|| string.Equals(name, PwDefs.NotesField, StringComparison.Ordinal)
+			|| string.Equals(name, FieldPasskeyCredentialId, StringComparison.Ordinal)
+			|| string.Equals(name, FieldPasskeyPrivateKey, StringComparison.Ordinal)
+			|| string.Equals(name, FieldPasskeyRelyingParty, StringComparison.Ordinal)
+			|| string.Equals(name, FieldPasskeyUserHandle, StringComparison.Ordinal)
+			|| string.Equals(name, FieldPasskeyUsername, StringComparison.Ordinal)
+			|| string.Equals(name, FieldTotpSecret, StringComparison.Ordinal)
+			|| string.Equals(name, FieldTotpSecretHex, StringComparison.Ordinal)
+			|| string.Equals(name, FieldTotpSecretBase32, StringComparison.Ordinal)
+			|| string.Equals(name, FieldTotpSecretBase64, StringComparison.Ordinal)
+			|| string.Equals(name, FieldTotpLength, StringComparison.Ordinal)
+			|| string.Equals(name, FieldTotpPeriod, StringComparison.Ordinal)
+			|| string.Equals(name, FieldTotpAlgorithm, StringComparison.Ordinal)
+			|| string.Equals(name, FieldTotpUsername, StringComparison.Ordinal)
+			|| string.Equals(name, FieldTotpIssuer, StringComparison.Ordinal))
+			return true;
+
+		return IsNumberedEntryField(name, FieldAndroidApp)
+			|| IsNumberedEntryField(name, FieldAndroidAppCertificate)
+			|| IsNumberedEntryField(name, FieldAndroidAppName);
+	}
+
+	private static bool IsNumberedEntryField(string name, string prefix)
+	{
+		if (!name.StartsWith(prefix, StringComparison.Ordinal) || name.Length == prefix.Length) return false;
+		for (int i = prefix.Length; i < name.Length; i++)
+			if (name[i] < '0' || name[i] > '9') return false;
+		return true;
+	}
+
+	private static CxfAndroidAppId[] GetAndroidApps(PwEntry entry)
+	{
+		var androidApps = new List<CxfAndroidAppId>();
+		for (uint index = 1; ; index++)
+		{
+			string suffix = index.ToString(CultureInfo.InvariantCulture);
+			string bundleIdField = FieldAndroidApp + suffix;
+			if (!entry.Strings.Exists(bundleIdField)) break;
+			string bundleId = entry.Strings.ReadSafe(bundleIdField);
+			if (string.IsNullOrWhiteSpace(bundleId)) continue;
+
+			androidApps.Add(new CxfAndroidAppId { BundleId = bundleId });
+		}
+		return androidApps.ToArray();
+	}
+
+	private static bool TryCreateTotp(PwEntry entry, out CxfTotp totp, out string error)
+	{
+		totp = null;
+		error = null;
+		var secretFields = new[] { FieldTotpSecret, FieldTotpSecretHex, FieldTotpSecretBase32, FieldTotpSecretBase64 };
+		int secretFieldCount = 0;
+		string secretField = null;
+		foreach (string field in secretFields)
+		{
+			if (!entry.Strings.Exists(field)) continue;
+			secretField = field;
+			secretFieldCount++;
+		}
+		if (secretFieldCount != 1)
+		{
+			error = $"Entry '{entry.Strings.ReadSafe(PwDefs.TitleField)}' must have exactly one KeePass TOTP secret field.";
+			return false;
+		}
+
+		string secretValue = entry.Strings.ReadSafe(secretField);
+		if (string.IsNullOrEmpty(secretValue))
+		{
+			error = $"Entry '{entry.Strings.ReadSafe(PwDefs.TitleField)}' has an empty KeePass TOTP secret.";
+			return false;
+		}
+
+		byte[] secret = null;
+		try
+		{
+			switch (secretField)
+			{
+				case FieldTotpSecret:
+					secret = Encoding.UTF8.GetBytes(secretValue);
+					break;
+				case FieldTotpSecretHex:
+					secret = CxfEncoding.DecodeHex(secretValue);
+					break;
+				case FieldTotpSecretBase32:
+					secret = CxfEncoding.DecodeBase32(secretValue);
+					break;
+				case FieldTotpSecretBase64:
+					secret = Convert.FromBase64String(secretValue);
+					break;
+			}
+			if (secret.Length == 0)
+				throw new FormatException("The decoded TOTP secret is empty.");
+
+			if (!TryReadTotpNumber(entry, FieldTotpPeriod, 30, ushort.MaxValue, out ushort period)
+				|| period == 0)
+				throw new FormatException("The TOTP period must be an integer between 1 and 65535.");
+			if (!TryReadTotpNumber(entry, FieldTotpLength, 6, 8, out ushort digits)
+				|| digits == 0)
+				throw new FormatException("The TOTP length must be an integer between 1 and 8.");
+
+			string algorithm = entry.Strings.ReadSafe(FieldTotpAlgorithm);
+			string cxfAlgorithm;
+			if (string.IsNullOrEmpty(algorithm) || IsTotpAlgorithm(algorithm, "sha1", "hmac-sha-1"))
+				cxfAlgorithm = "sha1";
+			else if (IsTotpAlgorithm(algorithm, "sha256", "hmac-sha-256"))
+				cxfAlgorithm = "sha256";
+			else if (IsTotpAlgorithm(algorithm, "sha512", "hmac-sha-512"))
+				cxfAlgorithm = "sha512";
+			else
+				throw new FormatException("The TOTP algorithm is not supported.");
+
+			totp = new CxfTotp
+			{
+				Type = "totp",
+				Secret = CxfEncoding.EncodeBase32(secret),
+				Period = period,
+				Digits = digits,
+				Algorithm = cxfAlgorithm,
+			};
+			return true;
+		}
+		catch (FormatException ex)
+		{
+			error = $"Entry '{entry.Strings.ReadSafe(PwDefs.TitleField)}' has invalid KeePass TOTP configuration: {ex.Message}";
+			return false;
+		}
+		finally
+		{
+			if (secret != null) MemUtil.ZeroByteArray(secret);
+		}
+	}
+
+	private static bool TryReadTotpNumber(PwEntry entry, string field, ushort defaultValue, ushort maximum,
+		out ushort value)
+	{
+		string text = entry.Strings.ReadSafe(field);
+		if (string.IsNullOrEmpty(text))
+		{
+			value = defaultValue;
+			return true;
+		}
+		return ushort.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out value)
+			&& value <= maximum;
+	}
+
+	private static bool IsTotpAlgorithm(string value, string shortName, string keepassName) =>
+		string.Equals(value, shortName, StringComparison.OrdinalIgnoreCase)
+		|| string.Equals(value, keepassName, StringComparison.OrdinalIgnoreCase);
+
+	private static long? ToOptionalUnixTimeSeconds(DateTime value)
+	{
+		long timestamp = ToUnixTimeSeconds(value);
+		return timestamp < 0 ? (long?)null : timestamp;
 	}
 
 	private static long ToUnixTimeSeconds(DateTime value)
@@ -201,58 +529,4 @@ internal static class CxfExportWriter
 
 	private static string ToBase64Url(byte[] value) =>
 		Convert.ToBase64String(value).TrimEnd('=').Replace('+', '-').Replace('/', '_');
-
-	[DataContract]
-	internal sealed class CxfHeader
-	{
-		[DataMember(Name = "version", Order = 0)] public CxfVersion Version { get; set; }
-		[DataMember(Name = "exporterRpId", Order = 1)] public string ExporterRpId { get; set; }
-		[DataMember(Name = "exporterDisplayName", Order = 2)] public string ExporterDisplayName { get; set; }
-		[DataMember(Name = "timestamp", Order = 3)] public long Timestamp { get; set; }
-		[DataMember(Name = "accounts", Order = 4)] public CxfAccount[] Accounts { get; set; }
-	}
-
-	[DataContract]
-	internal sealed class CxfVersion
-	{
-		[DataMember(Name = "major", Order = 0)] public int Major { get; set; }
-		[DataMember(Name = "minor", Order = 1)] public int Minor { get; set; }
-	}
-
-	[DataContract]
-	internal sealed class CxfAccount
-	{
-		[DataMember(Name = "id", Order = 0)] public string Id { get; set; }
-		[DataMember(Name = "username", Order = 1)] public string Username { get; set; }
-		[DataMember(Name = "email", Order = 2)] public string Email { get; set; }
-		[DataMember(Name = "collections", Order = 3)] public CxfCollection[] Collections { get; set; }
-		[DataMember(Name = "items", Order = 4)] public CxfItem[] Items { get; set; }
-	}
-
-	[DataContract]
-	internal sealed class CxfCollection
-	{
-	}
-
-	[DataContract]
-	internal sealed class CxfItem
-	{
-		[DataMember(Name = "id", Order = 0)] public string Id { get; set; }
-		[DataMember(Name = "creationAt", Order = 1, EmitDefaultValue = false)] public long? CreationAt { get; set; }
-		[DataMember(Name = "modifiedAt", Order = 2, EmitDefaultValue = false)] public long? ModifiedAt { get; set; }
-		[DataMember(Name = "title", Order = 3)] public string Title { get; set; }
-		[DataMember(Name = "credentials", Order = 4)] public CxfPasskey[] Credentials { get; set; }
-	}
-
-	[DataContract]
-	internal sealed class CxfPasskey
-	{
-		[DataMember(Name = "type", Order = 0)] public string Type { get; set; }
-		[DataMember(Name = "credentialId", Order = 1)] public string CredentialId { get; set; }
-		[DataMember(Name = "rpId", Order = 2)] public string RpId { get; set; }
-		[DataMember(Name = "username", Order = 3)] public string Username { get; set; }
-		[DataMember(Name = "userDisplayName", Order = 4)] public string UserDisplayName { get; set; }
-		[DataMember(Name = "userHandle", Order = 5)] public string UserHandle { get; set; }
-		[DataMember(Name = "key", Order = 6)] public string Key { get; set; }
-	}
 }

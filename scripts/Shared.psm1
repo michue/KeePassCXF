@@ -6,6 +6,7 @@
 # - 2026-11-26: adjusted paths for this project
 # - 2026-11-26: removed functions that are not necessary for this project
 # - 2026-11-26: removed hard coded plugin name from functions and replaced with a parameter
+# - 2026-12-01: handling of different license origins in third party notices generation
 Set-StrictMode -Version Latest
 
 function Write-Step([string]$msg) {
@@ -86,24 +87,25 @@ function Invoke-GenerateLicenseNotices {
 		if ($LASTEXITCODE -ne 0) { throw "dotnet restore failed for $proj (exit $LASTEXITCODE)" }
 	}
 
-	$result   = [System.Collections.Generic.List[string]]::new()
-	$seenPkgs = @{}
+	$result     = [System.Collections.Generic.List[string]]::new()
+	$seenPkgs    = @{}
+	$ignoredPkgs = ""
 
 	foreach ($proj in $projects) {
 		$projName  = [IO.Path]::GetFileNameWithoutExtension($proj)
-		$lines     = & nuget-license -i $proj --include-transitive
+		$lines     = & nuget-license -i $proj --include-transitive --exclude-publish-false
 		if ($LASTEXITCODE -ne 0) { throw "nuget-license failed (exit $LASTEXITCODE) for $(Split-Path $proj -Leaf)" }
 		$dataLines = @($lines | Where-Object { $_ })
 
-		$result.Add('')
 		$result.Add("# $projName")
-		if ($dataLines.Count -eq 0) {
-			$result.Add('  (no third-party packages)')
-		} else {
+		if ($dataLines.Count -gt 4) {
 			foreach ($line in $dataLines) { $result.Add([string]$line) }
+		} else {
+			$result.Add('  (no third-party packages)')
 		}
+		$result.Add('')
 
-		$jsonLines = & nuget-license -i $proj --include-transitive -o Json
+		$jsonLines = & nuget-license -i $proj --include-transitive --exclude-publish-false -o Json
 		if ($LASTEXITCODE -ne 0) { throw "nuget-license JSON pass failed for $(Split-Path $proj -Leaf)" }
 		($jsonLines | ConvertFrom-Json) | ForEach-Object {
 			$key = "$($_.PackageId)_$($_.PackageVersion)"
@@ -111,33 +113,71 @@ function Invoke-GenerateLicenseNotices {
 		}
 	}
 
-	# SPDX-identified packages grouped by expression, text fetched from the SPDX data repository
-	$byLicense = $seenPkgs.Values |
-				 Where-Object { $_.License } |
-				 Group-Object License |
-				 Sort-Object Name
+	if ($seenPkgs.Count -gt 0) {
+		# Group the packages by LicenseInformationOrigin, which is an enum:
+		# 0 = license expression, text fetched from the SPDX data repository
+		# 1 = license url, link written into the notices
+		# 2 = unknown license
+		# 3 = ignored package
+		# 4 = overwritten license expression, merged with group 0
+		# 5 = license from file
+		$byOrigin = $seenPkgs.Values |
+					Group-Object { if ($_.LicenseInformationOrigin -eq 0 -or $_.LicenseInformationOrigin -eq 4) { 0 } else { $_.LicenseInformationOrigin } } |
+					Sort-Object Name -Descending
 
-	$result.Add('')
-	$result.Add('---')
-	$result.Add('# License Texts')
+		foreach ($originGroup in $byOrigin) {
+			if ($originGroup.Name -eq '1') {
+				$byUrl = $originGroup.Group |
+							 Where-Object { $_.LicenseUrl } |
+							 Group-Object LicenseUrl |
+							 Sort-Object Name
 
-	foreach ($group in $byLicense) {
-		$expression = $group.Name
-		$pkgs       = $group.Group | Sort-Object PackageId
+				$result.Add('')
+				$result.Add('---')
+				$result.Add('# License URLs')
 
-		$result.Add('')
-		$result.Add("## $expression")
-		$result.Add('')
-		$result.Add('Packages:')
-		foreach ($pkg in $pkgs) { $result.Add("  $($pkg.PackageId) $($pkg.PackageVersion)") }
-		$result.Add('')
+				foreach ($group in $byUrl) {
+					$url  = $group.Name
+					$pkgs = $group.Group | Sort-Object PackageId
 
-		$spdxUrl = "https://raw.githubusercontent.com/spdx/license-list-data/main/text/$expression.txt"
-		try {
-			$licText = (Invoke-WebRequest -Uri $spdxUrl -UseBasicParsing -ErrorAction Stop).Content
-			foreach ($line in ($licText -split '\r?\n')) { $result.Add($line) }
-		} catch {
-			$result.Add("[License text unavailable. See: $spdxUrl]")
+					$result.Add('')
+					$result.Add("## $url")
+					$result.Add('')
+					$result.Add('Packages:')
+					foreach ($pkg in $pkgs) { $result.Add("  $($pkg.PackageId) $($pkg.PackageVersion)") }
+				}
+			}
+			elseif ($originGroup.Name -eq '0') {
+				# SPDX-identified packages grouped by expression, text fetched from the SPDX data repository
+				$byLicense = $originGroup.Group |
+							 Where-Object { $_.License } |
+							 Group-Object License |
+							 Sort-Object Name
+
+				$result.Add('')
+				$result.Add('---')
+				$result.Add('# License Texts')
+
+				foreach ($group in $byLicense) {
+					$expression = $group.Name
+					$pkgs       = $group.Group | Sort-Object PackageId
+
+					$result.Add('')
+					$result.Add("## $expression")
+					$result.Add('')
+					$result.Add('Packages:')
+					foreach ($pkg in $pkgs) { $result.Add("  $($pkg.PackageId) $($pkg.PackageVersion)") }
+					$result.Add('')
+
+					$spdxUrl = "https://raw.githubusercontent.com/spdx/license-list-data/main/text/$expression.txt"
+					try {
+						$licText = (Invoke-WebRequest -Uri $spdxUrl -UseBasicParsing -ErrorAction Stop).Content
+						foreach ($line in ($licText -split '\r?\n')) { $result.Add($line) }
+					} catch {
+						$result.Add("[License text unavailable. See: $spdxUrl]")
+					}
+				}
+			}
 		}
 	}
 

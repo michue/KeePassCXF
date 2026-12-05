@@ -110,7 +110,7 @@ Get-ChildItem $buildDir -File | Where-Object { $_.Extension -in $pluginExtension
 
 Copy-Item "$RepoRoot\README.md" "$stagingDir\README.md"
 Copy-Item "$RepoRoot\LICENSE"   "$stagingDir\LICENSE"
-# Copy-Item $noticesPath          "$stagingDir\$ThirdPartyNoticesName"
+Copy-Item $noticesPath          "$stagingDir\$ThirdPartyNoticesName"
 
 if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
 Compress-Archive -Path "$stagingDir\*" -DestinationPath $zipPath
