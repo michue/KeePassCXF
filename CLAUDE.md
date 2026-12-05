@@ -41,3 +41,9 @@ Keep the shared CXF wire contracts in `CxfData.cs` and KeePass mapping logic ali
 - Add or update focused tests for wire format, mapping, invalid input, warnings, and credential combinations when changing behavior.
 - KeePass has static initialization that can race when tests run in parallel. Run the test executable serially when validating: `src\KeePassCXFPlugin.Tests\bin\Debug\net48\KeePassCXFPlugin.Tests.exe -parallelMode none` (adjust configuration/output path as needed).
 - A running KeePass process can lock the plugin DLL in `build\KeePass\plugins`; close KeePass before relying on the post-build copy or testing changes through the running application.
+
+## Commit messages
+
+- Follow the Conventional Commits style used in recent history: `<type>: <short description>` (for example, `feat: add Android app id support` or `refactor: remove problematic encoding and ASN.1 packages`).
+- Use a concise, lowercase description with no trailing period. Choose the most specific fitting type, such as `feat`, `fix`, `refactor`, or `test`; use `docs`, `build`, or `chore` for other changes.
+- Add a commit body when more context is needed, and keep the subject focused on the primary change.

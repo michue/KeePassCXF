@@ -18,6 +18,11 @@
 		<Product>KeePass Plugin</Product>
 	</PropertyGroup>
 
+	<PropertyGroup>
+		<KeePassDevDirectory>$(MSBuildThisFileDirectory)..\..\build\KeePass</KeePassDevDirectory>
+		<KeePassDebugVersion>2.62.0</KeePassDebugVersion>
+	</PropertyGroup>
+
 	<!-- Local dev: build\KeePass.exe (strong-named official build). CI fallback: NuGet (unsigned). -->
 	<ItemGroup Condition="Exists('..\..\build\KeePass.exe')">
 		<Reference Include="KeePass">
@@ -26,7 +31,7 @@
 		</Reference>
 	</ItemGroup>
 	<ItemGroup Condition="!Exists('..\..\build\KeePass.exe')">
-		<PackageReference Include="KeePass" Version="2.58.0">
+		<PackageReference Include="KeePass" Version="2.58.0.1">
 			<IncludeAssets>compile</IncludeAssets>
 			<ExcludeAssets>runtime;build;native;contentfiles;analyzers;buildtransitive</ExcludeAssets>
 			<Publish>false</Publish>
@@ -44,14 +49,28 @@
 	</Target>
 
 	<Target Name="CopyToKeePassPlugins" AfterTargets="Build">
-		<PropertyGroup>
-			<KeePassDevDirectory>$(MSBuildThisFileDirectory)..\..\build\KeePass</KeePassDevDirectory>
-		</PropertyGroup>
 		<MakeDir Directories="$(KeePassDevDirectory)\plugins" />
 		<ItemGroup>
 			<PluginOutputFiles Include="$(OutputPath)*.dll" />
 		</ItemGroup>
 		<Copy SourceFiles="@(PluginOutputFiles)" DestinationFolder="$(KeePassDevDirectory)\plugins" SkipUnchangedFiles="true" />
+	</Target>
+
+	<!-- Local debugging: download KeePass 2.62 separately without adding it as a reference. -->
+	<ItemGroup Condition="'$(GITHUB_ACTIONS)' != 'true' And !Exists('..\..\build\KeePass\KeePass.exe')">
+		<PackageDownload Include="KeePass" Version="[$(KeePassDebugVersion)]" />
+	</ItemGroup>
+
+	<Target Name="CopyKeePassForDebugging" AfterTargets="Build" Condition="'$(GITHUB_ACTIONS)' != 'true' And !Exists('..\..\build\KeePass\KeePass.exe') And Exists('$(NuGetPackageRoot)keepass\$(KeePassDebugVersion)\lib\net48\KeePass.exe')">
+		<DownloadFile SourceUrl="https://www.nuget.org/api/v2/symbolpackage/KeePass/$(KeePassDebugVersion)" DestinationFolder="$(IntermediateOutputPath)" DestinationFileName="KeePass.$(KeePassDebugVersion).snupkg" />
+		<Unzip SourceFiles="$(IntermediateOutputPath)KeePass.$(KeePassDebugVersion).snupkg" DestinationFolder="$(IntermediateOutputPath)KeePassSymbols" />
+		<MakeDir Directories="$(KeePassDevDirectory)" />
+		<Copy SourceFiles="$(NuGetPackageRoot)keepass\$(KeePassDebugVersion)\lib\net48\KeePass.exe" DestinationFolder="$(KeePassDevDirectory)" SkipUnchangedFiles="true" />
+		<Copy SourceFiles="$(IntermediateOutputPath)KeePassSymbols\lib\net48\KeePass.pdb" DestinationFolder="$(KeePassDevDirectory)" SkipUnchangedFiles="true" />
+	</Target>
+
+	<Target Name="CleanKeePassDebugFiles" AfterTargets="Clean" Condition="Exists('$(KeePassDevDirectory)\KeePass.pdb')">
+		<Delete Files="$(KeePassDevDirectory)\KeePass.exe;$(KeePassDevDirectory)\KeePass.pdb" />
 	</Target>
 
 </Project>

@@ -89,7 +89,7 @@ function Invoke-GenerateLicenseNotices {
 
 	$result     = [System.Collections.Generic.List[string]]::new()
 	$seenPkgs    = @{}
-	$ignoredPkgs = "KeePass"
+	$ignoredPkgs = ""
 
 	foreach ($proj in $projects) {
 		$projName  = [IO.Path]::GetFileNameWithoutExtension($proj)
